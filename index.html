@@ -99,7 +99,7 @@ html,body{height:100%;overflow:hidden}#app{position:fixed;top:var(--tg-inset-top
   'use strict';
   const app = document.getElementById('app');
   const tg = window.Telegram?.WebApp;
-  try { tg?.ready(); tg?.expand(); tg?.setHeaderColor?.('#08111d'); tg?.setBackgroundColor?.('#08111d'); } catch {}
+  try { tg?.ready(); tg?.expand(); try{tg?.disableVerticalSwipes?.();}catch{} tg?.setHeaderColor?.('#08111d'); tg?.setBackgroundColor?.('#08111d'); } catch {}
   function syncInsets(){const r=document.documentElement; for(const side of ['top','bottom','left','right']){const a=tg?.safeAreaInset?.[side]||0,b=tg?.contentSafeAreaInset?.[side]||0;r.style.setProperty('--tg-inset-'+side,(side==='top'&&tg?.initData?Math.max(a,b):a+b)+'px');}}
   syncInsets(); try{tg?.onEvent?.('safeAreaChanged',syncInsets);tg?.onEvent?.('contentSafeAreaChanged',syncInsets);tg?.onEvent?.('viewportChanged',syncInsets);tg?.onEvent?.('fullscreenChanged',syncInsets);}catch{} window.addEventListener('resize',syncInsets);
 
@@ -1600,5 +1600,16 @@ clearTimers();game=null;app.innerHTML=`<main class="screen world-v2">${pageHeade
 })();
 
 </script>
+<style id="ios-scroll-fix">
+html,body{height:100%;overflow:hidden;overscroll-behavior:none}
+#app{position:fixed;top:var(--tg-inset-top,0px);bottom:0;left:0;right:0;margin:0 auto;transform:none;width:100%;height:auto;min-height:0;max-width:480px;overflow:hidden;display:flex;flex-direction:column}
+#app>.screen{flex:1 1 0;min-height:0;height:100%;width:100%;overflow-x:hidden;overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y;overscroll-behavior-y:contain;padding-top:10px!important}
+#app>.screen:has(>.bottomnav){padding-bottom:calc(90px + max(env(safe-area-inset-bottom,0px),var(--tg-inset-bottom,0px)))!important}
+#app>.screen>.bottomnav{position:fixed;left:50%;right:auto;bottom:0;transform:translateX(-50%);width:min(480px,100%);margin:0;grid-template-columns:repeat(5,minmax(0,1fr));z-index:30}
+#app>.screen.home-v2,#app>.screen.world-v2{display:flex;flex-direction:column;overflow:hidden;padding-bottom:0!important}
+#app>.screen.home-v2>.home-scroll,#app>.screen.world-v2>.world-scroll{flex:1 1 0;min-height:0;height:0;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;touch-action:pan-y;overscroll-behavior-y:contain}
+#app>.screen.home-v2>.bottomnav,#app>.screen.world-v2>.bottomnav{position:relative;left:auto;bottom:auto;transform:none;width:auto;margin:0 -12px;flex:0 0 auto}
+#app>.screen.home-v2>.topbar,#app>.screen.world-v2>.topbar{flex:0 0 auto}
+</style>
 </body>
 </html>

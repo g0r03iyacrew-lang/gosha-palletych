@@ -68,7 +68,7 @@ jobs:
 
           <h1>Гоша Паллетыч</h1>
           <p>v0.25.9 — Cloud Game Core</p>
-          <div class="panel"><a href="/game/index.html" style="display:block;background:#ffc94f;color:#142030;border-radius:12px;padding:14px;text-align:center;font-weight:700;text-decoration:none">Открыть полную игру</a><p><small>Проверка переноса оригинальной сборки. Старый адрес игры сохраняется.</small></p></div>
+          <div class="panel"><a id="openGame" href="/game/index.html" style="display:block;background:#ffc94f;color:#142030;border-radius:12px;padding:14px;text-align:center;font-weight:700;text-decoration:none">Открыть полную игру</a><p><small>Проверка переноса оригинальной сборки. Старый адрес игры сохраняется.</small></p></div>
 
           <div class="panel">
           <button id="test" class="primary">Проверить сервер</button>
@@ -106,6 +106,7 @@ jobs:
           app?.expand();
 
           const $ = id => document.getElementById(id);
+          $('openGame').href='/game/index.html'+location.hash;
 
           function call(name, input = {}) {
             return new Promise((resolve,reject) => {
@@ -339,42 +340,80 @@ jobs:
           </html>
           HTML
 
-      - name: Package complete original game and lossless original artwork
+      - name: Package exact complete original game in small verified parts
         run: |
           cd "$RUNNER_TEMP/gosha-cloud"
           python3 - <<'PY'
           from pathlib import Path
-          import base64, hashlib, os, re
+          import hashlib, json, os, re
           source = Path(os.environ["GITHUB_WORKSPACE"]) / "index.html"
           root = Path("dist/game")
-          assets = root / "assets"
-          assets.mkdir(parents=True, exist_ok=True)
-          original = source.read_bytes().decode("utf-8")
-          extensions = {"webp":"webp", "jpeg":"jpg", "png":"png", "gif":"gif", "avif":"avif"}
-          pattern = re.compile(r"data:image/(webp|jpeg|png|gif|avif);base64,[A-Za-z0-9+/=]+")
-          reverse = {}
-          def export(m):
-              uri = m.group()
-              data = base64.b64decode(uri.split(",",1)[1], validate=True)
-              name = hashlib.sha256(data).hexdigest() + "." + extensions[m.group(1)]
-              path = "/game/assets/" + name
-              if path in reverse and reverse[path] != uri:
-                  raise ValueError("Non-identical data for same asset")
-              (assets / name).write_bytes(data)
-              reverse[path] = uri
-              return path
-          packed, count = pattern.subn(export, original)
-          if count == 0:
-              raise ValueError("No embedded assets found")
-          restored = re.sub(r"/game/assets/[0-9a-f]{64}\.(?:webp|jpg|png|gif|avif)", lambda m: reverse[m.group()], packed)
-          assert restored.encode("utf-8") == source.read_bytes(), "Round-trip mismatch"
-          (root / "index.html").write_bytes(packed.encode("utf-8"))
-          print(f"Extracted {count} image references into {len(reverse)} distinct assets without recompression")
-          print(f"Original HTML {len(original.encode('utf-8'))} bytes; hosted HTML {len(packed.encode('utf-8'))} bytes")
-          print(f"Round-trip source verification: OK; total files {len(list(root.rglob('*')))-1}")
-          for p in root.rglob("*"):
-              if p.is_file() and p.stat().st_size > 5_000_000:
-                  raise ValueError(f"Oversize file: {p.name}")
+          root.mkdir(parents=True, exist_ok=True)
+          original = source.read_bytes()
+          original.decode("utf-8")
+          digest = hashlib.sha256(original).hexdigest()
+          folder = root / "parts" / digest
+          folder.mkdir(parents=True, exist_ok=True)
+          part_names = []
+          pos = 0
+          while pos < len(original):
+              end = min(pos + 768*1024, len(original))
+              while end < len(original) and (original[end] & 0xC0) == 0x80:
+                  end -= 1
+              data = original[pos:end]
+              data.decode("utf-8")
+              name = f"part-{len(part_names):03d}.txt"
+              (folder / name).write_bytes(data)
+              part_names.append(name)
+              pos = end
+          assert b"".join((folder / name).read_bytes() for name in part_names) == original
+          loader = """<!DOCTYPE html>
+          <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><title>Гоша Паллетыч</title>
+          <style>body{margin:0;background:#142030;color:white;font:16px system-ui;min-height:100vh;display:grid;place-items:center}main{width:min(85%,420px);text-align:center}h1{color:#ffc94f;font-size:30px}progress{width:100%;accent-color:#ffc94f}button,a{font:inherit;color:#ffc94f}button{background:#26384d;padding:12px;border:1px solid #53677d;border-radius:12px}a{display:block;margin-top:18px}</style>
+          </head><body><main><h1>Гоша Паллетыч</h1><p id="status" role="status">Загружаем оригинальную игру…</p><progress id="progress" value="0" max="1"></progress><p id="retry" hidden><button onclick="location.reload()">Повторить загрузку</button><a href="/">Вернуться в Cloud QA</a></p></main>
+          <script>
+          (async function(){
+            const parts=__PARTS__;
+            const expected=__HASH__;
+            const length=__LENGTH__;
+            const chunks=new Array(parts.length);
+            const status=document.getElementById('status');
+            const progress=document.getElementById('progress');
+            let done=0,next=0;
+            progress.max=parts.length;
+            try {
+              async function worker(){
+                while(next<parts.length){
+                  const i=next++;
+                  const response=await fetch('./parts/'+expected+'/'+parts[i],{cache:'default'});
+                  if(!response.ok) throw new Error('HTTP '+response.status);
+                  chunks[i]=new Uint8Array(await response.arrayBuffer());
+                  progress.value=++done;
+                  status.textContent='Загрузка игры: '+Math.round(done/parts.length*100)+'%';
+                }
+              }
+              await Promise.all(Array.from({length:Math.min(5,parts.length)},worker));
+              const data=new Uint8Array(length);
+              let offset=0;
+              for(const chunk of chunks){data.set(chunk,offset);offset+=chunk.length}
+              if(offset!==length) throw new Error('Размер сборки не совпадает');
+              const actual=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),b=>b.toString(16).padStart(2,'0')).join('');
+              if(actual!==expected) throw new Error('Проверка целостности не пройдена');
+              const source=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(data);
+              document.open();
+              document.write(source);
+              document.close();
+            }catch(error){
+              status.textContent='Не удалось загрузить игру: '+(error.message||'ошибка сети');
+              document.getElementById('retry').hidden=false;
+            }
+          })();
+          </script></body></html>"""
+          loader=loader.replace("__PARTS__",json.dumps(part_names)).replace("__HASH__",json.dumps(digest)).replace("__LENGTH__",str(len(original)))
+          (root/"index.html").write_text(loader,encoding="utf-8")
+          print(f"Original game: {len(original)} bytes, SHA-256 {digest}")
+          print(f"Exact round-trip OK; {len(part_names)} UTF-8 parts, <= 768 KiB per part")
+          print(f"LocalStorage references: {original.count(b'localStorage')}; Serverless references: {original.count(b'Serverless')}")
           PY
 
       - name: Deploy game and QA to Telegram
@@ -391,22 +430,22 @@ jobs:
           cd "$RUNNER_TEMP/gosha-cloud"
           python3 - <<'PY'
           from pathlib import Path
-          from concurrent.futures import ThreadPoolExecutor
           import hashlib, subprocess
-          root = Path("dist")
-          files = sorted(p for p in root.rglob("*") if p.is_file())
+          from concurrent.futures import ThreadPoolExecutor
+          root=Path("dist")
+          files=sorted(p for p in root.rglob("*") if p.is_file())
           def check(p):
-              rel = p.relative_to(root).as_posix()
-              url = "https://app9141922823.tgcloud.ai/" + rel
-              r = subprocess.run(["curl","-fsSL","--compressed","--max-time","25","--retry","2","--retry-delay","2",url],capture_output=True)
+              rel=p.relative_to(root).as_posix()
+              url="https://app9141922823.tgcloud.ai/"+rel
+              r=subprocess.run(["curl","-fsSL","--compressed","--max-time","20","--retry","1",url],capture_output=True)
               if r.returncode:
-                  return rel + ": " + r.stderr.decode(errors="replace").strip()
-              if hashlib.sha256(r.stdout).digest() != hashlib.sha256(p.read_bytes()).digest():
-                  return rel + ": sha256 mismatch"
+                  return rel+": "+r.stderr.decode(errors="replace").strip()
+              if hashlib.sha256(r.stdout).digest()!=hashlib.sha256(p.read_bytes()).digest():
+                  return rel+": SHA-256 mismatch"
               return None
-          with ThreadPoolExecutor(max_workers=5) as pool:
-              failures = [x for x in pool.map(check,files) if x]
-          print(f"HTTP SHA-256 verified {len(files)-len(failures)}/{len(files)} hosted files")
+          with ThreadPoolExecutor(max_workers=8) as pool:
+              failures=[x for x in pool.map(check,files) if x]
+          print(f"HTTP SHA-256 verified {len(files)-len(failures)}/{len(files)} files")
           if failures:
               print("\n".join(failures[:8]))
               raise SystemExit(1)

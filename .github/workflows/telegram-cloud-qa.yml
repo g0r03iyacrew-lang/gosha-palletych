@@ -156,7 +156,7 @@ jobs:
           app?.expand();
 
           const $ = id => document.getElementById(id);
-          $('openGame').href='/game/index.html'+location.hash;
+          $('openGame').href='/game/index.html?v=0.50.2'+location.hash;
 
           function call(name, input = {}) {
             return new Promise((resolve,reject) => {
@@ -418,6 +418,7 @@ jobs:
           engine_client=Path(os.environ["GITHUB_WORKSPACE"]) / "cloud/telegram/sorting-engine-client.js"
           subprocess.run(["node", "--check", str(engine_client)], check=True)
           replace_once("  function cloneDefault(){", patch+"\n"+engine_client.read_text(encoding="utf-8")+"\n  function cloneDefault(){")
+          replace_once("  function renderIntro(mode){", "  function renderIntro(mode){\n    if(mode===\'sorting\'&&!qaSandbox&&!liveQATesting&&gpServerShouldUse())return gpServerSorting();")
           replace_once("  function startSorting(fullShift=false,ticket){", "  function startSorting(fullShift=false,ticket){\n    if(!fullShift&&ticket===undefined&&!qaSandbox&&!liveQATesting&&gpServerShouldUse())return gpServerSorting();")
           replace_once("async function verifiedSorting(){", "async function verifiedSorting(){if(!qaSandbox&&!liveQATesting&&gpServerShouldUse())return gpServerSorting();")
           replace_once("  function showSettings(){", "  function showSettingsOriginal(){")

@@ -1,0 +1,46 @@
+name: Telegram Cloud Persistence Audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/telegram-cloud-audit.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Inspect source persistence without dumping embedded assets
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          s=Path("index.html").read_text()
+          lines=s.splitlines()
+          print("SOURCE BYTES",len(s.encode()), "LINES",len(lines))
+          indices=set()
+          for i,l in enumerate(lines):
+              if re.search(r'localStorage|sessionStorage|function\s+(?:load|save|persist|reset|export|import)\w*\s*\(|(?:const|let|var)\s+(?:SAVE_KEY|STORAGE_KEY|DEFAULT_STATE|defaultState|state)\s*=',l,re.I):
+                  indices.update(range(max(0,i-5), min(len(lines),i+6)))
+          for i in sorted(indices):
+              l=lines[i]
+              print(f"L{i+1}: {l[:3600]}" if len(l)<12000 else f"L{i+1}: [large line {len(l)} chars] {l[:300]}")
+          PY
+      - name: Install official CLI
+        run: npm install -g @tgcloud/cli@0.3.0 --ignore-scripts
+      - name: Inspect deployed schema only
+        env:
+          TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
+        run: |
+          test -n "$TGCLOUD_TOKEN"
+          mkdir -p "$RUNNER_TEMP/cloud-audit"
+          cd "$RUNNER_TEMP/cloud-audit"
+          tgcloud init
+          tgcloud fetch
+          find tgcloud -type f -name '*.js' -print
+          cat tgcloud/schema.js
+          tgcloud migrate --dry-run

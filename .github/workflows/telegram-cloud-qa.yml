@@ -9,6 +9,7 @@ on:
     paths:
       - '.github/workflows/telegram-cloud-qa.yml'
       - 'index.html'
+      - 'cloud/telegram/cloud-client.js'
 
 permissions:
   contents: read
@@ -67,8 +68,8 @@ jobs:
           <body>
 
           <h1>Гоша Паллетыч</h1>
-          <p>v0.25.9 — Cloud Game Core</p>
-          <div class="panel"><a id="openGame" href="/game/index.html" style="display:block;background:#ffc94f;color:#142030;border-radius:12px;padding:14px;text-align:center;font-weight:700;text-decoration:none">Открыть полную игру</a><p><small>Проверка переноса оригинальной сборки. Старый адрес игры сохраняется.</small></p></div>
+          <p>v0.50.1 — Cloud Save</p>
+          <div class="panel"><a id="openGame" href="/game/index.html" style="display:block;background:#ffc94f;color:#142030;border-radius:12px;padding:14px;text-align:center;font-weight:700;text-decoration:none">Открыть полную игру</a><p><small>Полная игра v0.50.0 + Cloud Save v0.50.1. Облачная копия в настройках. Старый адрес игры сохраняется.</small></p></div>
 
           <div class="panel">
           <button id="test" class="primary">Проверить сервер</button>
@@ -165,6 +166,9 @@ jobs:
               }
 
               $('result').textContent += '✅ Sorting API работает\n';
+              const p = await call('cloudProgress',{op:'read'});
+              if(p.ok!==true || p.version!=='0.50.1' || !Number.isSafeInteger(p.revision)) throw new Error('Cloud Save API');
+              $('result').textContent += '✅ Cloud Save API работает\n';
               $('result').textContent += '✅ Cloud QA пройден';
 
             } catch(e) {
@@ -340,7 +344,7 @@ jobs:
           </html>
           HTML
 
-      - name: Package exact complete original game in small verified parts
+      - name: Package full game with cloud backup in verified parts
         run: |
           cd "$RUNNER_TEMP/gosha-cloud"
           python3 - <<'PY'
@@ -350,7 +354,22 @@ jobs:
           root = Path("dist/game")
           root.mkdir(parents=True, exist_ok=True)
           original = source.read_bytes()
-          original.decode("utf-8")
+          game = original.decode("utf-8")
+          patch = (Path(os.environ["GITHUB_WORKSPACE"]) / "cloud/telegram/cloud-client.js").read_text(encoding="utf-8")
+          subprocess = __import__("subprocess")
+          subprocess.run(["node", "--check", str(Path(os.environ["GITHUB_WORKSPACE"]) / "cloud/telegram/cloud-client.js")], check=True)
+          def replace_once(old, new):
+              global game
+              if game.count(old) != 1:
+                  raise RuntimeError("Unexpected source marker: " + old)
+              game = game.replace(old, new, 1)
+          replace_once("  function cloneDefault(){", patch+"\n  function cloneDefault(){")
+          replace_once("  function showSettings(){", "  function showSettingsOriginal(){")
+          replace_once("  function toggleSetting(", "  function showSettings(){ showSettingsOriginal(); gpCloudMount(); }\n  function toggleSetting(")
+          replace_once("      savedRaw=raw;\n      return true;", "      savedRaw=raw;\n      if(previous!==raw)gpCloudSchedule();\n      return true;")
+          print("Original source SHA-256:", hashlib.sha256(original).hexdigest())
+          original = game.encode("utf-8")
+          assert b"gpCloudMount()" in original and b"cloudProgress" in original
           digest = hashlib.sha256(original).hexdigest()
           folder = root / "parts" / digest
           folder.mkdir(parents=True, exist_ok=True)
@@ -411,8 +430,8 @@ jobs:
           </script></body></html>"""
           loader=loader.replace("__PARTS__",json.dumps(part_names)).replace("__HASH__",json.dumps(digest)).replace("__LENGTH__",str(len(original)))
           (root/"index.html").write_text(loader,encoding="utf-8")
-          print(f"Original game: {len(original)} bytes, SHA-256 {digest}")
-          print(f"Exact round-trip OK; {len(part_names)} UTF-8 parts, <= 768 KiB per part")
+          print(f"Cloud game: {len(original)} bytes, SHA-256 {digest}")
+          print(f"Patched game round-trip OK; {len(part_names)} UTF-8 parts, <= 768 KiB per part")
           print(f"LocalStorage references: {original.count(b'localStorage')}; Serverless references: {original.count(b'Serverless')}")
           PY
 

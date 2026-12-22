@@ -10,6 +10,9 @@ on:
       - '.github/workflows/telegram-cloud-qa.yml'
       - 'index.html'
       - 'cloud/telegram/cloud-client.js'
+      - 'cloud/telegram/sortingEngine.js'
+      - 'cloud/telegram/sorting-engine-client.js'
+      - 'cloud/telegram/sorting-engine-test.js'
 
 permissions:
   contents: read
@@ -32,6 +35,52 @@ jobs:
 
       - name: Install Telegram CLI
         run: npm install -g @tgcloud/cli@0.3.0 --ignore-scripts
+
+      - name: Validate and deploy authoritative sorting engine
+        env:
+          TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$TGCLOUD_TOKEN"
+          mkdir -p "$RUNNER_TEMP/gosha-engine"
+          cd "$RUNNER_TEMP/gosha-engine"
+          tgcloud init
+          tgcloud pull
+          tgcloud migrate --dry-run 2>&1 | tee baseline.txt
+          grep -q 'No schema changes' baseline.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('tgcloud/schema.js')
+          s=p.read_text()
+          assert all(x in s for x in ('users','sorting_qa','cloud_progress_v1'))
+          if 'sorting_engine_v1' not in s:
+              s += '''
+          import { table as geTable, integer as geInteger, text as geText } from 'sdk/db';
+          export const sortingEngineV1 = geTable('sorting_engine_v1', {
+            telegramId: geInteger('telegram_id').primaryKey().notNull(),
+            revision: geInteger('revision').notNull(),
+            state: geText('state').notNull()
+          });
+          '''
+              p.write_text(s)
+          PY
+          tgcloud migrate --dry-run --local 2>&1 | tee pending.txt
+          if ! grep -q 'No schema changes' pending.txt; then
+            grep -q 'sorting_engine_v1' pending.txt
+            if grep -Ei 'drop table|drop column|manual fix|warning.*drop' pending.txt; then exit 1; fi
+          fi
+          tgcloud push tgcloud/schema.js
+          tgcloud migrate --safe
+          tgcloud migrate --dry-run 2>&1 | tee final-schema.txt
+          grep -q 'No schema changes' final-schema.txt
+          cp "$GITHUB_WORKSPACE/cloud/telegram/sortingEngine.js" tgcloud/endpoints/sortingEngine.js
+          cp "$GITHUB_WORKSPACE/cloud/telegram/sorting-engine-test.js" tgcloud/endpoints/sortingEngineTest.js
+          tgcloud run endpoints/sortingEngineTest '{}' 2>&1 | tee test.txt
+          grep -q 'PASS test row cleaned' test.txt
+          test "$(grep -c 'PASS ' test.txt)" -ge 21
+          rm tgcloud/endpoints/sortingEngineTest.js
+          tgcloud push tgcloud/endpoints/sortingEngine.js
+          tgcloud migrate --dry-run
 
       - name: Prepare QA Mini App
         run: |
@@ -68,8 +117,8 @@ jobs:
           <body>
 
           <h1>Гоша Паллетыч</h1>
-          <p>v0.50.1 — Cloud Save</p>
-          <div class="panel"><a id="openGame" href="/game/index.html" style="display:block;background:#ffc94f;color:#142030;border-radius:12px;padding:14px;text-align:center;font-weight:700;text-decoration:none">Открыть полную игру</a><p><small>Полная игра v0.50.0 + Cloud Save v0.50.1. Облачная копия в настройках. Старый адрес игры сохраняется.</small></p></div>
+          <p>v0.50.2 — Server Game Engine</p>
+          <div class="panel"><a id="openGame" href="/game/index.html" style="display:block;background:#ffc94f;color:#142030;border-radius:12px;padding:14px;text-align:center;font-weight:700;text-decoration:none">Открыть полную игру</a><p><small>Полная игра с Cloud Save и серверной сортировкой v0.50.2. Старый адрес сохраняется.</small></p></div>
 
           <div class="panel">
           <button id="test" class="primary">Проверить сервер</button>
@@ -77,7 +126,7 @@ jobs:
           </div>
 
           <div class="panel">
-          <h2>Сортировка</h2>
+          <h2>Сортировка · старый QA (30 грузов)</h2>
           <p id="stats">Загрузка...</p>
           <div class="parcel">
           📦 Направление посылки<br>
@@ -169,6 +218,9 @@ jobs:
               const p = await call('cloudProgress',{op:'read'});
               if(p.ok!==true || p.version!=='0.50.1' || !Number.isSafeInteger(p.revision)) throw new Error('Cloud Save API');
               $('result').textContent += '✅ Cloud Save API работает\n';
+              const engine = await call('sortingEngine',{op:'state'});
+              if(!engine.ok || engine.version!=='0.50.2' || engine.mode!=='server' || engine.target!==15) throw new Error('Server Game Engine API');
+              $('result').textContent += '✅ Server Game Engine работает\n';
               $('result').textContent += '✅ Cloud QA пройден';
 
             } catch(e) {
@@ -363,7 +415,11 @@ jobs:
               if game.count(old) != 1:
                   raise RuntimeError("Unexpected source marker: " + old)
               game = game.replace(old, new, 1)
-          replace_once("  function cloneDefault(){", patch+"\n  function cloneDefault(){")
+          engine_client=Path(os.environ["GITHUB_WORKSPACE"]) / "cloud/telegram/sorting-engine-client.js"
+          subprocess.run(["node", "--check", str(engine_client)], check=True)
+          replace_once("  function cloneDefault(){", patch+"\n"+engine_client.read_text(encoding="utf-8")+"\n  function cloneDefault(){")
+          replace_once("  function startSorting(fullShift=false,ticket){", "  function startSorting(fullShift=false,ticket){\n    if(!fullShift&&ticket===undefined&&!qaSandbox&&!liveQATesting&&gpServerShouldUse())return gpServerSorting();")
+          replace_once("async function verifiedSorting(){", "async function verifiedSorting(){if(!qaSandbox&&!liveQATesting&&gpServerShouldUse())return gpServerSorting();")
           replace_once("  function showSettings(){", "  function showSettingsOriginal(){")
           replace_once("  function toggleSetting(", "  function showSettings(){ showSettingsOriginal(); gpCloudMount(); }\n  function toggleSetting(")
           replace_once("      savedRaw=raw;\n      return true;", "      savedRaw=raw;\n      if(previous!==raw)gpCloudSchedule();\n      return true;")

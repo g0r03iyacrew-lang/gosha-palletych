@@ -3,6 +3,11 @@ name: Telegram Cloud QA
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/telegram-cloud-qa.yml'
 
 permissions:
   contents: read

@@ -8,6 +8,7 @@ on:
       - main
     paths:
       - '.github/workflows/telegram-cloud-qa.yml'
+      - 'index.html'
 
 permissions:
   contents: read
@@ -20,9 +21,14 @@ jobs:
   deploy:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
 
     steps:
+      - name: Fetch complete game source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
       - name: Install Telegram CLI
         run: npm install -g @tgcloud/cli@0.3.0 --ignore-scripts
 
@@ -62,6 +68,7 @@ jobs:
 
           <h1>Гоша Паллетыч</h1>
           <p>v0.25.9 — Cloud Game Core</p>
+          <div class="panel"><a href="/game/" style="display:block;background:#ffc94f;color:#142030;border-radius:12px;padding:14px;text-align:center;font-weight:700;text-decoration:none">Открыть полную игру</a><p><small>Проверка переноса оригинальной сборки. Старый адрес игры сохраняется.</small></p></div>
 
           <div class="panel">
           <button id="test" class="primary">Проверить сервер</button>
@@ -332,7 +339,17 @@ jobs:
           </html>
           HTML
 
-      - name: Deploy QA to Telegram
+      - name: Include complete original game
+        run: |
+          cd "$RUNNER_TEMP/gosha-cloud"
+          mkdir -p dist/game
+          test -s "$GITHUB_WORKSPACE/index.html"
+          cp "$GITHUB_WORKSPACE/index.html" dist/game/index.html
+          cmp "$GITHUB_WORKSPACE/index.html" dist/game/index.html
+          echo "Complete game file copied: $(wc -c < dist/game/index.html) bytes"
+          sha256sum dist/game/index.html
+
+      - name: Deploy game and QA to Telegram
         env:
           TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
         run: |
@@ -340,3 +357,16 @@ jobs:
           cd "$RUNNER_TEMP/gosha-cloud"
           tgcloud fetch
           tgcloud push dist/
+
+      - name: Verify the deployed game
+        run: |
+          cd "$RUNNER_TEMP/gosha-cloud"
+          for attempt in 1 2 3 4 5; do
+            if curl -fsSL --compressed --max-time 40 "https://app9141922823.tgcloud.ai/game/index.html?v=$GITHUB_SHA" -o deployed-game.html && cmp -s dist/game/index.html deployed-game.html; then
+              echo "The complete hosted game is byte-for-byte identical to the GitHub source."
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "Hosted game did not match build output."
+          exit 1

@@ -25,7 +25,6 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/gosha-cloud"
           cd "$RUNNER_TEMP/gosha-cloud"
-
           tgcloud init
 
           printf '%s\n' '{"static":{"source":"dist"}}' > tgcloud.jsonc
@@ -40,74 +39,289 @@ jobs:
           <meta name="viewport" content="width=device-width, initial-scale=1">
           <title>Гоша Паллетыч — Cloud QA</title>
           <script src="https://telegram.org/js/telegram-web-app.js"></script>
+          <style>
+          *{box-sizing:border-box}
+          body{background:#142030;color:white;font:16px system-ui;padding:16px}
+          button{background:#27384d;color:white;border:1px solid #53677d;border-radius:12px;padding:14px;font:600 16px system-ui}
+          button:disabled{opacity:.4}
+          .primary{background:#ffc94f;color:#142030;border:0;width:100%}
+          .panel{background:#1d2c40;border-radius:16px;padding:16px;margin:16px 0}
+          .lanes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+          .lanes button{padding:10px 3px;overflow-wrap:anywhere}
+          .parcel{text-align:center;background:#263a51;padding:20px;border-radius:14px;margin:14px 0}
+          strong{color:#ffc94f;font-size:26px}
+          pre{white-space:pre-wrap;overflow-wrap:anywhere}
+          </style>
           </head>
-          <body style="background:#142030;color:white;font:18px system-ui;padding:20px">
+          <body>
+
           <h1>Гоша Паллетыч</h1>
-          <p>v0.25.8 — Cloud QA</p>
-          <button id="test" style="background:#ffc94f;padding:16px;border:0;border-radius:12px;width:100%;font-size:18px">
-          Проверить сервер
-          </button>
-          <pre id="result" style="white-space:pre-wrap"></pre>
+          <p>v0.25.9 — Cloud Game Core</p>
+
+          <div class="panel">
+          <button id="test" class="primary">Проверить сервер</button>
+          <pre id="result"></pre>
+          </div>
+
+          <div class="panel">
+          <h2>Сортировка</h2>
+          <p id="stats">Загрузка...</p>
+          <div class="parcel">
+          📦 Направление посылки<br>
+          <strong id="target">—</strong>
+          </div>
+
+          <div class="lanes">
+          <button id="lane0" disabled>←</button>
+          <button id="lane1" disabled>↑</button>
+          <button id="lane2" disabled>→</button>
+          </div>
+
+          <p id="feedback"></p>
+          <p id="totals">QA-награды: —</p>
+
+          <button class="primary" id="start" disabled>Начать смену</button>
+          <p>
+          <button id="sync">Синхронизировать</button>
+          <button id="replay" disabled>Проверить повтор</button>
+          </p>
+          <small>Награды тестовые, не связаны с основным балансом.</small>
+          </div>
 
           <script>
           const app = window.Telegram?.WebApp;
           app?.ready();
+          app?.expand();
 
-          function call(name) {
-            return new Promise((resolve, reject) => {
-              const timer = setTimeout(
-                () => reject(new Error("Тайм-аут")), 15000
-              );
+          const $ = id => document.getElementById(id);
+
+          function call(name, input = {}) {
+            return new Promise((resolve,reject) => {
+              if (!app?.initData || !app.Serverless?.call) {
+                return reject(new Error('Откройте через Telegram'));
+              }
+
+              const timer = setTimeout(() => {
+                reject(new Error('Тайм-аут. Синхронизируйте состояние.'));
+              }, 15000);
+
               try {
-                app.Serverless.call(name, {}, (err, data) => {
+                app.Serverless.call(name,input,(err,data) => {
                   clearTimeout(timer);
-                  if (err) reject(new Error(err.type || "Ошибка API"));
+                  if (err) reject(new Error(err.message || err.type || 'Ошибка API'));
                   else resolve(data);
                 });
-              } catch (e) {
+              } catch(e) {
                 clearTimeout(timer);
                 reject(e);
               }
             });
           }
 
-          document.getElementById("test").onclick = async function () {
-            const out = document.getElementById("result");
+          $('test').onclick = async function() {
             this.disabled = true;
-            out.textContent = "Проверка...\n";
+            $('result').textContent = 'Проверка...\n';
 
             try {
-              if (!app?.initData || !app.Serverless?.call)
-                throw new Error("Откройте внутри Telegram Mini App");
+              const h = await call('health');
 
-              const health = await call("health");
-              if (health.ok !== true || health.project !== "GoshaPalletych")
-                throw new Error("Health API");
+              if (h.ok !== true || h.project !== 'GoshaPalletych') {
+                throw new Error('Health API');
+              }
 
-              out.textContent += "✅ Сервер работает\n";
+              $('result').textContent += '✅ Сервер работает\n';
 
-              const a = await call("getProfile");
-              if (a.ok !== true || !a.telegramId || !Number.isFinite(a.createdAt))
-                throw new Error("Ошибка профиля");
+              const a = await call('getProfile');
+              const b = await call('getProfile');
 
-              out.textContent += "✅ Авторизация и профиль\n";
-
-              const b = await call("getProfile");
-
-              if (b.ok !== true ||
+              if (!a.ok || !b.ok || !a.telegramId ||
+                  !Number.isFinite(a.createdAt) ||
                   a.telegramId !== b.telegramId ||
                   a.createdAt !== b.createdAt ||
-                  b.newPlayer !== false)
-                throw new Error("Повторная регистрация");
+                  b.newPlayer !== false) {
+                throw new Error('Ошибка профиля');
+              }
 
-              out.textContent += "✅ Защита от дубликатов\n";
-              out.textContent += "✅ Cloud QA пройден";
-            } catch (e) {
-              out.textContent += "❌ " + e.message;
+              $('result').textContent += '✅ Авторизация и профиль\n';
+              $('result').textContent += '✅ Защита от дубликатов\n';
+
+              const s = await call('sorting',{op:'state'});
+
+              if (!s.ok || s.version !== '0.25.9' || s.mode !== 'qa') {
+                throw new Error('Sorting API');
+              }
+
+              $('result').textContent += '✅ Sorting API работает\n';
+              $('result').textContent += '✅ Cloud QA пройден';
+
+            } catch(e) {
+              $('result').textContent += '❌ '+e.message;
             } finally {
               this.disabled = false;
             }
           };
+
+          let current = null;
+          let busy = false;
+          let receivedAt = 0;
+          let availableAt = 0;
+          let lastAction = null;
+          let needsSync = false;
+          let expiredSynced = false;
+
+          const lanes = [0,1,2].map(n => $('lane'+n));
+
+          function remaining() {
+            return current?.task
+              ? Math.max(0,current.remaining-(performance.now()-receivedAt))
+              : 0;
+          }
+
+          function lock() {
+            const active = !!current?.task && remaining()>0;
+
+            $('start').disabled = busy || needsSync || !current || !!current.task;
+            $('sync').disabled = busy;
+            $('replay').disabled = busy || needsSync || !lastAction ||
+              lastAction.session !== current?.session;
+
+            lanes.forEach(b => {
+              b.disabled = busy || needsSync || !active ||
+                performance.now()<availableAt;
+            });
+          }
+
+          function stats() {
+            if (!current) return;
+
+            $('stats').textContent =
+              'Посылки: '+current.step+'/30 · Верно: '+current.correct+
+              ' · Комбо: '+current.combo+
+              ' · Время: '+Math.ceil(remaining()/1000)+' сек.'+
+              ' · Очки: '+current.score;
+          }
+
+          function render(v) {
+            current = v;
+            receivedAt = performance.now();
+            expiredSynced = false;
+
+            $('target').textContent = v.task?.target ||
+              (v.result
+                ? (v.result.win?'Смена завершена':'Смена не пройдена')
+                : 'Готов к смене');
+
+            lanes.forEach((b,i) => {
+              b.textContent = ['← ','↑ ','→ '][i]+(v.task?.cities[i]||'—');
+            });
+
+            $('totals').textContent =
+              'QA: '+v.totals.xp+' XP · '+v.totals.coins+
+              ' монет · Смен: '+v.totals.completed;
+
+            stats();
+            lock();
+          }
+
+          async function run(input,replay=false) {
+            if (busy) return;
+
+            busy = true;
+            lock();
+
+            const before = current;
+
+            $('feedback').textContent = 'Запрос к серверу...';
+
+            try {
+              const v = await call('sorting',input);
+
+              if (!v.ok || v.version !== '0.25.9' || v.mode !== 'qa') {
+                throw new Error('Неожиданный ответ сервера');
+              }
+
+              needsSync = false;
+
+              if (input.op === 'action' && !replay) {
+                lastAction = input;
+                availableAt = performance.now()+700;
+              }
+
+              if (input.op === 'start' && v.session !== before?.session) {
+                lastAction = null;
+              }
+
+              render(v);
+
+              if (replay) {
+                const same = before &&
+                  v.session === before.session &&
+                  v.step === before.step &&
+                  v.score === before.score &&
+                  v.totals.xp === before.totals.xp &&
+                  v.totals.coins === before.totals.coins;
+
+                $('feedback').textContent = same
+                  ? '✅ Повтор не изменил ход и награду'
+                  : 'Повтор не подтверждён';
+
+              } else if (v.result) {
+                $('feedback').textContent = v.result.win
+                  ? '✅ Сервер подтвердил победу и QA-награду'
+                  : 'Смена закончена: '+(v.result.reason==='timeout'
+                    ? 'время истекло'
+                    : 'точность ниже 90%');
+
+              } else if (input.op === 'action') {
+                $('feedback').textContent = v.lastCorrect
+                  ? '✅ Верное направление'
+                  : '❌ Ошибка: −3 секунды';
+
+              } else {
+                $('feedback').textContent = '✅ Состояние получено из базы Telegram';
+              }
+
+            } catch(e) {
+              needsSync = true;
+              expiredSynced = true;
+              $('feedback').textContent = '❌ '+e.message;
+
+            } finally {
+              busy = false;
+              lock();
+            }
+          }
+
+          $('start').onclick = () => run({
+            op:'start',
+            session:current.session
+          });
+
+          $('sync').onclick = () => run({op:'state'});
+
+          $('replay').onclick = () => run(lastAction,true);
+
+          lanes.forEach((b,i) => {
+            b.onclick = () => run({
+              op:'action',
+              session:current.session,
+              step:current.step,
+              choice:i
+            });
+          });
+
+          setInterval(() => {
+            stats();
+            lock();
+
+            if(current?.task && !remaining() &&
+               !expiredSynced && !busy && !needsSync) {
+              expiredSynced = true;
+              run({op:'state'});
+            }
+          },200);
+
+          run({op:'state'});
           </script>
           </body>
           </html>

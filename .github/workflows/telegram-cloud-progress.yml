@@ -1,0 +1,116 @@
+name: Telegram Cloud Progress v0.50.1
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/telegram-cloud-progress.yml'
+      - 'cloud/telegram/cloudProgress.js'
+permissions:
+  contents: read
+concurrency:
+  group: telegram-cloud-qa
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: npm install -g @tgcloud/cli@0.3.0 --ignore-scripts
+      - name: Pull live schema and apply additive migration only
+        env:
+          TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$TGCLOUD_TOKEN"
+          mkdir -p "$RUNNER_TEMP/gosha-progress"
+          cd "$RUNNER_TEMP/gosha-progress"
+          tgcloud init
+          tgcloud pull
+          tgcloud migrate --dry-run 2>&1 | tee baseline.txt
+          grep -q 'No schema changes' baseline.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('tgcloud/schema.js')
+          s=p.read_text()
+          assert 'sorting_qa' in s and 'users' in s, 'Live schema missing expected tables'
+          if 'cloud_progress_v1' not in s:
+              s += '''
+          import { table as gpTable, integer as gpInteger, text as gpText } from 'sdk/db';
+          export const cloudProgressV1 = gpTable('cloud_progress_v1', {
+            telegramId: gpInteger('telegram_id').primaryKey().notNull(),
+            revision: gpInteger('revision').notNull(),
+            payload: gpText('payload').notNull(),
+            updatedAt: gpInteger('updated_at').notNull()
+          });
+          '''
+              p.write_text(s)
+          PY
+          tgcloud migrate --dry-run --local 2>&1 | tee pending.txt
+          if ! grep -q 'No schema changes' pending.txt; then
+            grep -q 'cloud_progress_v1' pending.txt
+            if grep -Ei 'drop table|drop column|manual fix|warning.*drop' pending.txt; then exit 1; fi
+          fi
+          tgcloud push tgcloud/schema.js
+          tgcloud migrate --safe
+          tgcloud migrate --dry-run 2>&1 | tee final-schema.txt
+          grep -q 'No schema changes' final-schema.txt
+      - name: Live isolated database tests before endpoint deployment
+        env:
+          TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/gosha-progress"
+          cp "$GITHUB_WORKSPACE/cloud/telegram/cloudProgress.js" tgcloud/endpoints/cloudProgress.js
+          cat > tgcloud/endpoints/cloudProgressTest.js <<'JS'
+          import endpoint from './cloudProgress.js';
+          import { db } from 'sdk';
+          import { sql } from 'sdk/db';
+          export default async function() {
+            const id=9007199254740991, other=9007199254740990;
+            const ctx={initData:{user:{id}}};
+            const b={settings:{sound:true,music:false,vibration:true,goshaVoice:false},
+              progress:{arrangementLevel:1,sortingLevel:1,pickingLevel:1,tutorialDone:false},
+              stats:{shifts:0,score:0,arrangementWins:0,sortingWins:0,pickingWins:0,bestArrangement:0,bestSorting:0,bestPicking:0},
+              warehouse:{inbound:0,buffer:0,stock:0,ordersReady:0,shipped:0}};
+            let checks=0, owned=false;
+            function assert(value,label){if(!value)throw new Error(label);checks++;console.log('PASS '+label)}
+            try {
+              assert((await endpoint({op:'read'},ctx)).revision===0,'new test owner empty');
+              assert((await endpoint({op:'read'},{initData:{user:{id:other}}})).revision===0,'isolated second owner empty');
+              let denied=false;
+              try{await endpoint({op:'read'},{});}catch(e){denied=true}
+              assert(denied,'missing verified identity rejected');
+              const first=await endpoint({op:'save',expectedRevision:0,backup:b},ctx);
+              owned=first.ok===true;
+              assert(first.ok&&first.revision===1,'first insert');
+              assert((await endpoint({op:'read'},ctx)).backup.settings.sound===true,'persistent read');
+              assert((await endpoint({op:'save',expectedRevision:0,backup:b},ctx)).code==='CONFLICT','duplicate write blocked');
+              b.settings.sound=false;
+              const second=await endpoint({op:'save',expectedRevision:1,backup:b},ctx);
+              assert(second.ok&&second.revision===2,'revision update');
+              assert((await endpoint({op:'save',expectedRevision:1,backup:b},ctx)).code==='CONFLICT','stale revision blocked');
+              const current=await endpoint({op:'read'},ctx);
+              assert(current.revision===2&&current.backup.settings.sound===false,'updated contents persist');
+              assert((await endpoint({op:'read'},{initData:{user:{id:other}}})).revision===0,'owner isolation');
+              let bad=false;try{await endpoint({op:'save',expectedRevision:2,backup:{...b,coins:999999}},ctx)}catch(e){bad=true}
+              assert(bad,'wallet injection rejected');
+            } finally {
+              if(owned) {
+                await db.run(sql`DELETE FROM cloud_progress_v1 WHERE telegram_id = ${id}`);
+                assert((await endpoint({op:'read'},ctx)).revision===0,'test row cleaned');
+              }
+            }
+            return {ok:true,checks};
+          }
+          JS
+          tgcloud run endpoints/cloudProgressTest '{}' 2>&1 | tee test.txt
+          grep -q 'PASS test row cleaned' test.txt
+          test "$(grep -c 'PASS ' test.txt)" -ge 12
+          rm tgcloud/endpoints/cloudProgressTest.js
+          tgcloud push tgcloud/endpoints/cloudProgress.js
+          tgcloud migrate --dry-run

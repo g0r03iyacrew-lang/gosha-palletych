@@ -13,6 +13,9 @@ on:
       - 'cloud/telegram/sortingEngine.js'
       - 'cloud/telegram/sorting-engine-client.js'
       - 'cloud/telegram/sorting-engine-test.js'
+      - 'cloud/telegram/warehouseEngine.js'
+      - 'cloud/telegram/warehouse-engine-client.js'
+      - 'cloud/telegram/warehouse-engine-test.js'
 
 permissions:
   contents: read
@@ -82,6 +85,52 @@ jobs:
           tgcloud push tgcloud/endpoints/sortingEngine.js
           tgcloud migrate --dry-run
 
+      - name: Validate and deploy authoritative warehouse engine
+        env:
+          TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$TGCLOUD_TOKEN"
+          mkdir -p "$RUNNER_TEMP/gosha-warehouse"
+          cd "$RUNNER_TEMP/gosha-warehouse"
+          tgcloud init
+          tgcloud pull
+          tgcloud migrate --dry-run 2>&1 | tee baseline.txt
+          grep -q 'No schema changes' baseline.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('tgcloud/schema.js')
+          s=p.read_text()
+          assert all(x in s for x in ('users','sorting_qa','cloud_progress_v1','sorting_engine_v1'))
+          if 'warehouse_engine_v1' not in s:
+              s += '''
+          import { table as whTable, integer as whInteger, text as whText } from 'sdk/db';
+          export const warehouseEngineV1 = whTable('warehouse_engine_v1', {
+            telegramId: whInteger('telegram_id').primaryKey().notNull(),
+            revision: whInteger('revision').notNull(),
+            state: whText('state').notNull()
+          });
+          '''
+              p.write_text(s)
+          PY
+          tgcloud migrate --dry-run --local 2>&1 | tee pending.txt
+          if ! grep -q 'No schema changes' pending.txt; then
+            grep -q 'warehouse_engine_v1' pending.txt
+            if grep -Ei 'drop table|drop column|manual fix|warning.*drop' pending.txt; then exit 1; fi
+          fi
+          tgcloud push tgcloud/schema.js
+          tgcloud migrate --safe
+          tgcloud migrate --dry-run 2>&1 | tee final-schema.txt
+          grep -q 'No schema changes' final-schema.txt
+          cp "$GITHUB_WORKSPACE/cloud/telegram/warehouseEngine.js" tgcloud/endpoints/warehouseEngine.js
+          cp "$GITHUB_WORKSPACE/cloud/telegram/warehouse-engine-test.js" tgcloud/endpoints/warehouseEngineTest.js
+          tgcloud run endpoints/warehouseEngineTest '{}' 2>&1 | tee test.txt
+          grep -q 'PASS test row cleaned' test.txt
+          test "$(grep -c 'PASS ' test.txt)" -ge 28
+          rm tgcloud/endpoints/warehouseEngineTest.js
+          tgcloud push tgcloud/endpoints/warehouseEngine.js
+          tgcloud migrate --dry-run
+
       - name: Prepare QA Mini App
         run: |
           mkdir -p "$RUNNER_TEMP/gosha-cloud"
@@ -117,8 +166,8 @@ jobs:
           <body>
 
           <h1>Гоша Паллетыч</h1>
-          <p>v0.50.2 — Server Game Engine</p>
-          <div class="panel"><a id="openGame" href="/game/index.html" style="display:block;background:#ffc94f;color:#142030;border-radius:12px;padding:14px;text-align:center;font-weight:700;text-decoration:none">Открыть полную игру</a><p><small>Полная игра с Cloud Save и серверной сортировкой v0.50.2. Старый адрес сохраняется.</small></p></div>
+          <p>v0.50.3 — Server Warehouse Engine</p>
+          <div class="panel"><a id="openGame" href="/game/index.html" style="display:block;background:#ffc94f;color:#142030;border-radius:12px;padding:14px;text-align:center;font-weight:700;text-decoration:none">Открыть полную игру</a><p><small>Полная игра с Cloud Save, серверной сортировкой и раскладкой v0.50.3. Старый адрес сохраняется.</small></p></div>
 
           <div class="panel">
           <button id="test" class="primary">Проверить сервер</button>
@@ -156,7 +205,7 @@ jobs:
           app?.expand();
 
           const $ = id => document.getElementById(id);
-          $('openGame').href='/game/index.html?v=0.50.2'+location.hash;
+          $('openGame').href='/game/index.html?v=0.50.3'+location.hash;
 
           function call(name, input = {}) {
             return new Promise((resolve,reject) => {
@@ -221,6 +270,9 @@ jobs:
               const engine = await call('sortingEngine',{op:'state'});
               if(!engine.ok || engine.version!=='0.50.2' || engine.mode!=='server' || engine.target!==15) throw new Error('Server Game Engine API');
               $('result').textContent += '✅ Server Game Engine работает\n';
+              const warehouse = await call('warehouseEngine',{op:'state'});
+              if(!warehouse.ok || warehouse.version!=='0.50.3' || warehouse.mode!=='server' || warehouse.target!==15 || !Number.isSafeInteger(warehouse.stockCount)) throw new Error('Server Warehouse Engine API');
+              $('result').textContent += '✅ Server Warehouse Engine работает\n';
               $('result').textContent += '✅ Cloud QA пройден';
 
             } catch(e) {
@@ -417,9 +469,12 @@ jobs:
               game = game.replace(old, new, 1)
           engine_client=Path(os.environ["GITHUB_WORKSPACE"]) / "cloud/telegram/sorting-engine-client.js"
           subprocess.run(["node", "--check", str(engine_client)], check=True)
-          replace_once("  function cloneDefault(){", patch+"\n"+engine_client.read_text(encoding="utf-8")+"\n  function cloneDefault(){")
-          replace_once("  function renderIntro(mode){", "  function renderIntro(mode){\n    if(mode===\'sorting\'&&!qaSandbox&&!liveQATesting&&gpServerShouldUse())return gpServerSorting();")
+          warehouse_client=Path(os.environ["GITHUB_WORKSPACE"]) / "cloud/telegram/warehouse-engine-client.js"
+          subprocess.run(["node", "--check", str(warehouse_client)], check=True)
+          replace_once("  function cloneDefault(){", patch+"\n"+engine_client.read_text(encoding="utf-8")+"\n"+warehouse_client.read_text(encoding="utf-8")+"\n  function cloneDefault(){")
+          replace_once("  function renderIntro(mode){", "  function renderIntro(mode){\n    if(mode===\'sorting\'&&!qaSandbox&&!liveQATesting&&gpServerShouldUse())return gpServerSorting();\n    if(mode===\'arrangement\'&&!qaSandbox&&!liveQATesting&&gpServerShouldUse())return gpServerWarehouse();")
           replace_once("  function startSorting(fullShift=false,ticket){", "  function startSorting(fullShift=false,ticket){\n    if(!fullShift&&ticket===undefined&&!qaSandbox&&!liveQATesting&&gpServerShouldUse())return gpServerSorting();")
+          replace_once("  function startArrangement(fullShift=false,carton=fullShift?state.activeShift?.carton:null,ticket){", "  function startArrangement(fullShift=false,carton=fullShift?state.activeShift?.carton:null,ticket){\n    if(!fullShift&&!carton&&ticket===undefined&&!qaSandbox&&!liveQATesting&&gpServerShouldUse())return gpServerWarehouse();")
           replace_once("async function verifiedSorting(){", "async function verifiedSorting(){if(!qaSandbox&&!liveQATesting&&gpServerShouldUse())return gpServerSorting();")
           replace_once("  function showSettings(){", "  function showSettingsOriginal(){")
           replace_once("  function toggleSetting(", "  function showSettings(){ showSettingsOriginal(); gpCloudMount(); }\n  function toggleSetting(")

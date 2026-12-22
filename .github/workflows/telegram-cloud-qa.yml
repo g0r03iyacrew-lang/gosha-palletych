@@ -1,0 +1,123 @@
+
+name: Telegram Cloud QA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: telegram-cloud-qa
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Install Telegram CLI
+        run: npm install -g @tgcloud/cli@0.3.0 --ignore-scripts
+
+      - name: Prepare QA Mini App
+        run: |
+          mkdir -p "$RUNNER_TEMP/gosha-cloud"
+          cd "$RUNNER_TEMP/gosha-cloud"
+
+          tgcloud init
+
+          printf '%s\n' '{"static":{"source":"dist"}}' > tgcloud.jsonc
+
+          mkdir -p dist
+
+          cat > dist/index.html <<'HTML'
+          <!DOCTYPE html>
+          <html lang="ru">
+          <head>
+          <meta charset="UTF-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1">
+          <title>Гоша Паллетыч — Cloud QA</title>
+          <script src="https://telegram.org/js/telegram-web-app.js"></script>
+          </head>
+          <body style="background:#142030;color:white;font:18px system-ui;padding:20px">
+          <h1>Гоша Паллетыч</h1>
+          <p>v0.25.8 — Cloud QA</p>
+          <button id="test" style="background:#ffc94f;padding:16px;border:0;border-radius:12px;width:100%;font-size:18px">
+          Проверить сервер
+          </button>
+          <pre id="result" style="white-space:pre-wrap"></pre>
+
+          <script>
+          const app = window.Telegram?.WebApp;
+          app?.ready();
+
+          function call(name) {
+            return new Promise((resolve, reject) => {
+              const timer = setTimeout(
+                () => reject(new Error("Тайм-аут")), 15000
+              );
+              try {
+                app.Serverless.call(name, {}, (err, data) => {
+                  clearTimeout(timer);
+                  if (err) reject(new Error(err.type || "Ошибка API"));
+                  else resolve(data);
+                });
+              } catch (e) {
+                clearTimeout(timer);
+                reject(e);
+              }
+            });
+          }
+
+          document.getElementById("test").onclick = async function () {
+            const out = document.getElementById("result");
+            this.disabled = true;
+            out.textContent = "Проверка...\n";
+
+            try {
+              if (!app?.initData || !app.Serverless?.call)
+                throw new Error("Откройте внутри Telegram Mini App");
+
+              const health = await call("health");
+              if (health.ok !== true || health.project !== "GoshaPalletych")
+                throw new Error("Health API");
+
+              out.textContent += "✅ Сервер работает\n";
+
+              const a = await call("getProfile");
+              if (a.ok !== true || !a.telegramId || !Number.isFinite(a.createdAt))
+                throw new Error("Ошибка профиля");
+
+              out.textContent += "✅ Авторизация и профиль\n";
+
+              const b = await call("getProfile");
+
+              if (b.ok !== true ||
+                  a.telegramId !== b.telegramId ||
+                  a.createdAt !== b.createdAt ||
+                  b.newPlayer !== false)
+                throw new Error("Повторная регистрация");
+
+              out.textContent += "✅ Защита от дубликатов\n";
+              out.textContent += "✅ Cloud QA пройден";
+            } catch (e) {
+              out.textContent += "❌ " + e.message;
+            } finally {
+              this.disabled = false;
+            }
+          };
+          </script>
+          </body>
+          </html>
+          HTML
+
+      - name: Deploy QA to Telegram
+        env:
+          TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
+        run: |
+          test -n "$TGCLOUD_TOKEN"
+          cd "$RUNNER_TEMP/gosha-cloud"
+          tgcloud fetch
+          tgcloud push dist/

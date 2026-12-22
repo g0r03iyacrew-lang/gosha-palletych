@@ -68,7 +68,7 @@ jobs:
 
           <h1>Гоша Паллетыч</h1>
           <p>v0.25.9 — Cloud Game Core</p>
-          <div class="panel"><a href="/game/" style="display:block;background:#ffc94f;color:#142030;border-radius:12px;padding:14px;text-align:center;font-weight:700;text-decoration:none">Открыть полную игру</a><p><small>Проверка переноса оригинальной сборки. Старый адрес игры сохраняется.</small></p></div>
+          <div class="panel"><a href="/game/index.html" style="display:block;background:#ffc94f;color:#142030;border-radius:12px;padding:14px;text-align:center;font-weight:700;text-decoration:none">Открыть полную игру</a><p><small>Проверка переноса оригинальной сборки. Старый адрес игры сохраняется.</small></p></div>
 
           <div class="panel">
           <button id="test" class="primary">Проверить сервер</button>
@@ -339,15 +339,43 @@ jobs:
           </html>
           HTML
 
-      - name: Include complete original game
+      - name: Package complete original game and lossless original artwork
         run: |
           cd "$RUNNER_TEMP/gosha-cloud"
-          mkdir -p dist/game
-          test -s "$GITHUB_WORKSPACE/index.html"
-          cp "$GITHUB_WORKSPACE/index.html" dist/game/index.html
-          cmp "$GITHUB_WORKSPACE/index.html" dist/game/index.html
-          echo "Complete game file copied: $(wc -c < dist/game/index.html) bytes"
-          sha256sum dist/game/index.html
+          python3 - <<'PY'
+          from pathlib import Path
+          import base64, hashlib, os, re
+          source = Path(os.environ["GITHUB_WORKSPACE"]) / "index.html"
+          root = Path("dist/game")
+          assets = root / "assets"
+          assets.mkdir(parents=True, exist_ok=True)
+          original = source.read_bytes().decode("utf-8")
+          extensions = {"webp":"webp", "jpeg":"jpg", "png":"png", "gif":"gif", "avif":"avif"}
+          pattern = re.compile(r"data:image/(webp|jpeg|png|gif|avif);base64,[A-Za-z0-9+/=]+")
+          reverse = {}
+          def export(m):
+              uri = m.group()
+              data = base64.b64decode(uri.split(",",1)[1], validate=True)
+              name = hashlib.sha256(data).hexdigest() + "." + extensions[m.group(1)]
+              path = "/game/assets/" + name
+              if path in reverse and reverse[path] != uri:
+                  raise ValueError("Non-identical data for same asset")
+              (assets / name).write_bytes(data)
+              reverse[path] = uri
+              return path
+          packed, count = pattern.subn(export, original)
+          if count == 0:
+              raise ValueError("No embedded assets found")
+          restored = re.sub(r"/game/assets/[0-9a-f]{64}\.(?:webp|jpg|png|gif|avif)", lambda m: reverse[m.group()], packed)
+          assert restored.encode("utf-8") == source.read_bytes(), "Round-trip mismatch"
+          (root / "index.html").write_bytes(packed.encode("utf-8"))
+          print(f"Extracted {count} image references into {len(reverse)} distinct assets without recompression")
+          print(f"Original HTML {len(original.encode('utf-8'))} bytes; hosted HTML {len(packed.encode('utf-8'))} bytes")
+          print(f"Round-trip source verification: OK; total files {len(list(root.rglob('*')))-1}")
+          for p in root.rglob("*"):
+              if p.is_file() and p.stat().st_size > 5_000_000:
+                  raise ValueError(f"Oversize file: {p.name}")
+          PY
 
       - name: Deploy game and QA to Telegram
         env:
@@ -358,15 +386,28 @@ jobs:
           tgcloud fetch
           tgcloud push dist/
 
-      - name: Verify the deployed game
+      - name: Verify every deployed static file
         run: |
           cd "$RUNNER_TEMP/gosha-cloud"
-          for attempt in 1 2 3 4 5; do
-            if curl -fsSL --compressed --max-time 40 "https://app9141922823.tgcloud.ai/game/index.html?v=$GITHUB_SHA" -o deployed-game.html && cmp -s dist/game/index.html deployed-game.html; then
-              echo "The complete hosted game is byte-for-byte identical to the GitHub source."
-              exit 0
-            fi
-            sleep 5
-          done
-          echo "Hosted game did not match build output."
-          exit 1
+          python3 - <<'PY'
+          from pathlib import Path
+          from concurrent.futures import ThreadPoolExecutor
+          import hashlib, subprocess
+          root = Path("dist")
+          files = sorted(p for p in root.rglob("*") if p.is_file())
+          def check(p):
+              rel = p.relative_to(root).as_posix()
+              url = "https://app9141922823.tgcloud.ai/" + rel
+              r = subprocess.run(["curl","-fsSL","--compressed","--max-time","25","--retry","2","--retry-delay","2",url],capture_output=True)
+              if r.returncode:
+                  return rel + ": " + r.stderr.decode(errors="replace").strip()
+              if hashlib.sha256(r.stdout).digest() != hashlib.sha256(p.read_bytes()).digest():
+                  return rel + ": sha256 mismatch"
+              return None
+          with ThreadPoolExecutor(max_workers=5) as pool:
+              failures = [x for x in pool.map(check,files) if x]
+          print(f"HTTP SHA-256 verified {len(files)-len(failures)}/{len(files)} hosted files")
+          if failures:
+              print("\n".join(failures[:8]))
+              raise SystemExit(1)
+          PY

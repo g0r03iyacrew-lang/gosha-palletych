@@ -21,8 +21,25 @@ const safe=n=>Number.isSafeInteger(n)&&n>=0;
 const err=(m,c)=>new EndpointError(m,{code:c});
 const copy=o=>JSON.parse(JSON.stringify(o));
 function shuffle(list){const a=list.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
+// Moscow calendar days. Daily goals never alter the wallet.
+const DAY=86400000, MOSCOW=10800000;
+export const DAILY_GOALS={correct:15,sent:3,combo:8};
+const dayIndex=now=>Math.floor((now+MOSCOW)/DAY);
+export function dailyView(s,now){
+ const day=dayIndex(now), d=s.daily||{}, same=d.day===day, last=Number.isSafeInteger(d.last)?d.last:null;
+ const values={correct:same&&safe(d.correct)?d.correct:0,sent:same&&safe(d.sent)?d.sent:0,combo:same&&safe(d.combo)?d.combo:0};
+ return {day,...values,goals:{...DAILY_GOALS},completed:last===day,streak:last!==null&&day-last>=0&&day-last<=1&&safe(d.streak)?d.streak:0,last,days:safe(d.days)?d.days:0,resetAt:(day+1)*DAY-MOSCOW};
+}
+function recordDaily(s,now,dispatched){
+ const d=dailyView(s,now);
+ d.correct++;d.sent+=Number(!!dispatched);d.combo=Math.max(d.combo,s.combo);
+ if(!d.completed&&Object.keys(DAILY_GOALS).every(k=>d[k]>=DAILY_GOALS[k])){
+  d.streak=d.last===d.day-1?d.streak+1:1;d.last=d.day;d.days++;
+ }
+ s.daily={day:d.day,correct:d.correct,sent:d.sent,combo:d.combo,streak:d.streak,last:d.last,days:d.days};
+}
 export function blank(){
- return {session:0,status:'lobby',level:1,step:0,correct:0,wrong:0,combo:0,maxCombo:0,score:0,sourceIndex:0,itemIndex:0,sources:[],bins:ROUTES.map(()=>({volume:0,items:0,sent:0,contents:[]})),dispatches:[],totals:{completed:0,wins:0,score:0,sorted:0,sent:0},feedback:null,result:null};
+ return {session:0,status:'lobby',level:1,step:0,correct:0,wrong:0,combo:0,maxCombo:0,score:0,sourceIndex:0,itemIndex:0,sources:[],bins:ROUTES.map(()=>({volume:0,items:0,sent:0,contents:[]})),dispatches:[],totals:{completed:0,wins:0,score:0,sorted:0,sent:0},feedback:null,result:null,daily:null};
 }
 export function manifest(){
  let id=0;const items=[];
@@ -45,7 +62,7 @@ export function manifest(){
  return shuffle(packs).map(p=>shuffle(p.goods));
 }
 function start(old,now){
- return {...blank(),session:old.session+1,level:old.result?.win?Math.min(3,old.level+1):old.level,status:'active',sources:manifest(),deadline:now+240000,totals:copy(old.totals)};
+ return {...blank(),session:old.session+1,level:old.result?.win?Math.min(3,old.level+1):old.level,status:'active',sources:manifest(),deadline:now+240000,totals:copy(old.totals),daily:copy(old.daily||null)};
 }
 function task(s){return s.sources[s.sourceIndex]?.[s.itemIndex]||null}
 function finish(s,reason){
@@ -79,7 +96,7 @@ export function transition(old,revision,input,now){
   dispatched={id:s.session+'-'+t.route+'-'+(b.sent+1),route:t.route,items:b.items,volume:b.volume,contents:b.contents.slice(),at:now};
   s.dispatches.push(dispatched);b.sent++;b.volume=0;b.items=0;b.contents=[];s.totals.sent++;points+=100;
  }
- s.score+=points;s.totals.sorted++;
+ s.score+=points;s.totals.sorted++;recordDaily(s,now,dispatched);
  s.itemIndex++;let replaced=false;
  if(s.itemIndex===s.sources[s.sourceIndex].length){s.sourceIndex++;s.itemIndex=0;replaced=!!s.sources[s.sourceIndex]}
  s.feedback={type:'correct',points,route:t.route,productId:t.productId,volume:t.volume,dispatched,replaced};
@@ -96,7 +113,7 @@ function response(s,revision,code){
  return {ok:true,version:VERSION,mode:'server',revision,code,serverTime:Date.now(),session:s.session,status:s.status,level:s.level,step:s.step,correct:s.correct,wrong:s.wrong,score:s.score,combo:s.combo,maxCombo:s.maxCombo,deadline:s.deadline||0,
   capacity:CAPACITY,routeCount:ROUTES.length,routes:ROUTES,totalItems:s.sources.reduce((a,b)=>a+b.length,0),totalVolume:TOTAL_VOLUME,sortedVolume:s.dispatches.length*CAPACITY+s.bins.reduce((n,b)=>n+b.volume,0),sourceIndex:s.sourceIndex,sourceCount:s.sources.length,sourceRemaining:remaining.length,sourceVolume:remaining.reduce((n,g)=>n+g.volume,0),sourceGoods:remaining.map(g=>g.productId),
   task:t?{id:t.id,productId:t.productId,volume:t.volume,routeCode:ROUTES[t.route].code,routeLabel:ROUTES[t.route].label,destination:ROUTES[t.route].destination}:null,
-  bins:s.bins,dispatches:s.dispatches.map(({contents,...d})=>d),totals:s.totals,feedback:s.feedback,result:s.result};
+  bins:s.bins,dispatches:s.dispatches.map(({contents,...d})=>d),totals:s.totals,daily:dailyView(s,Date.now()),feedback:s.feedback,result:s.result};
 }
 export default async function(input,ctx){
  const id=ctx?.initData?.user?.id;if(!safe(id)||id===0)throw err('Telegram authorization required','NO_TELEGRAM_USER');

@@ -531,9 +531,9 @@ jobs:
           subprocess.run(["node", "--check", str(warehouse_client)], check=True)
           polybox_client=Path(os.environ["GITHUB_WORKSPACE"]) / "cloud/telegram/polybox-engine-client.js"
           subprocess.run(["node", "--check", str(polybox_client)], check=True)
-          replace_once("  function cloneDefault(){", patch+"\n"+engine_client.read_text(encoding="utf-8")+"\n"+warehouse_client.read_text(encoding="utf-8")+"\n"+polybox_client.read_text(encoding="utf-8")+"\n  function cloneDefault(){")
           replace_once("  function renderHome(){", "  function renderHomeOriginal(){")
           replace_once("  function renderModeSelect(){", "  function renderModeSelectOriginal(){")
+          replace_once("  function cloneDefault(){", patch+"\n"+engine_client.read_text(encoding="utf-8")+"\n"+warehouse_client.read_text(encoding="utf-8")+"\n"+polybox_client.read_text(encoding="utf-8")+"\n  function cloneDefault(){")
           replace_once("  function renderIntro(mode){", "  function renderIntro(mode){\n    if(mode===\'sorting\'&&!qaSandbox&&!liveQATesting&&gpServerShouldUse())return gpServerPolybox();\n    if(mode===\'arrangement\'&&!qaSandbox&&!liveQATesting&&gpServerShouldUse())return gpServerWarehouse();")
           replace_once("  function startSorting(fullShift=false,ticket){", "  function startSorting(fullShift=false,ticket){\n    if(!fullShift&&ticket===undefined&&!qaSandbox&&!liveQATesting&&gpServerShouldUse())return gpServerPolybox();")
           replace_once("  function startArrangement(fullShift=false,carton=fullShift?state.activeShift?.carton:null,ticket){", "  function startArrangement(fullShift=false,carton=fullShift?state.activeShift?.carton:null,ticket){\n    if(!fullShift&&!carton&&ticket===undefined&&!qaSandbox&&!liveQATesting&&gpServerShouldUse())return gpServerWarehouse();")

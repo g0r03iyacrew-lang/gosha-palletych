@@ -221,7 +221,7 @@ jobs:
           <body>
 
           <h1>Гоша Паллетыч</h1>
-          <p>v0.50.4.1 — Polybox Design</p>
+          <p>v0.50.5 — Player Experience</p>
           <div class="panel"><a id="openGame" href="/game/index.html" style="display:block;background:#ffc94f;color:#142030;border-radius:12px;padding:14px;text-align:center;font-weight:700;text-decoration:none">Открыть полную игру</a><p><small>Полная игра с Cloud Save, новой сортировкой на 11 полибоксов и серверной раскладкой. Старый адрес сохраняется.</small></p></div>
 
           <div class="panel">
@@ -260,7 +260,7 @@ jobs:
           app?.expand();
 
           const $ = id => document.getElementById(id);
-          $('openGame').href='/game/index.html?v=0.50.4.1'+location.hash;
+          $('openGame').href='/game/index.html?v=0.50.5'+location.hash;
 
           function call(name, input = {}) {
             return new Promise((resolve,reject) => {
@@ -329,7 +329,7 @@ jobs:
               if(!warehouse.ok || warehouse.version!=='0.50.3' || warehouse.mode!=='server' || warehouse.target!==15 || !Number.isSafeInteger(warehouse.stockCount)) throw new Error('Server Warehouse Engine API');
               $('result').textContent += '✅ Server Warehouse Engine работает\n';
               const polybox = await call('polyboxEngine',{op:'state'});
-              if(!polybox.ok || polybox.version!=='0.50.4' || polybox.mode!=='server' || polybox.routeCount!==11 || polybox.bins.length!==11) throw new Error('Polybox Sorting Engine API');
+              if(!polybox.ok || polybox.version!=='0.50.4' || polybox.mode!=='server' || polybox.routeCount!==11 || polybox.bins.length!==11 || !polybox.daily?.goals) throw new Error('Polybox Sorting Engine API');
               $('result').textContent += '✅ 11 полибоксов · новая сортировка работает\n';
               $('result').textContent += '✅ Cloud QA пройден';
 
@@ -532,6 +532,8 @@ jobs:
           polybox_client=Path(os.environ["GITHUB_WORKSPACE"]) / "cloud/telegram/polybox-engine-client.js"
           subprocess.run(["node", "--check", str(polybox_client)], check=True)
           replace_once("  function cloneDefault(){", patch+"\n"+engine_client.read_text(encoding="utf-8")+"\n"+warehouse_client.read_text(encoding="utf-8")+"\n"+polybox_client.read_text(encoding="utf-8")+"\n  function cloneDefault(){")
+          replace_once("  function renderHome(){", "  function renderHomeOriginal(){")
+          replace_once("  function renderModeSelect(){", "  function renderModeSelectOriginal(){")
           replace_once("  function renderIntro(mode){", "  function renderIntro(mode){\n    if(mode===\'sorting\'&&!qaSandbox&&!liveQATesting&&gpServerShouldUse())return gpServerPolybox();\n    if(mode===\'arrangement\'&&!qaSandbox&&!liveQATesting&&gpServerShouldUse())return gpServerWarehouse();")
           replace_once("  function startSorting(fullShift=false,ticket){", "  function startSorting(fullShift=false,ticket){\n    if(!fullShift&&ticket===undefined&&!qaSandbox&&!liveQATesting&&gpServerShouldUse())return gpServerPolybox();")
           replace_once("  function startArrangement(fullShift=false,carton=fullShift?state.activeShift?.carton:null,ticket){", "  function startArrangement(fullShift=false,carton=fullShift?state.activeShift?.carton:null,ticket){\n    if(!fullShift&&!carton&&ticket===undefined&&!qaSandbox&&!liveQATesting&&gpServerShouldUse())return gpServerWarehouse();")

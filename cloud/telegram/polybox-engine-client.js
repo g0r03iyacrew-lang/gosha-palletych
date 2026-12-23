@@ -48,7 +48,7 @@
 </style><div class="pb-body" id="gp-poly-body"><section class="info-card" style="padding:14px">Подключение к Telegram…</section></div></main>`;
     gpGrowthCss();
     const root=app.querySelector('#gp-polybox'),body=root.querySelector('#gp-poly-body');
-    gpDailyCss();gpDailyApply(root);gpDailyCall().then(v=>gpDailyApply(root,v)).catch(()=>{});
+    gpDailyCss();gpLeagueCss();gpDailyApply(root);gpDailyCall().then(v=>gpDailyApply(root,v)).catch(()=>{});
     const esc=x=>stockEscape(String(x??''));
     const product=id=>PRODUCTS.find(p=>p.id===id);
     const art=id=>product(id)?storageImage({...product(id),qty:1}):'📦';
@@ -77,6 +77,7 @@
         html+='<section class="pb-ready"><h2>'+(r?(r.win?'Квадрат закрыт!':'Смена не завершена'):'Квадрат готов')+'</h2><p>'+(r?'Отправлено '+r.dispatched+' из 11 · ошибок '+r.wrong:'11 направлений · распределяй товары по маркировке')+'</p><button class="cta" data-pb-start>'+(r?'Следующая смена':'Начать смену')+'</button></section>';
       }
       if(!v.task){
+        if(r?.win&&v.league&&Number.isSafeInteger(r.leagueDelta))html+='<section class="gp-league-result"><span class="gp-league-cup" aria-hidden="true">🏆</span><div class="gp-league-intro"><b>+'+r.leagueDelta+' RP в зачёт</b><small>Неделя: '+v.league.rp+' RP</small></div><button type="button" data-pb-league>Лига</button></section>';
         if(!r&&v.session===0)html+='<section class="gp-growth"><div class="gp-growth-title"><b>Как сортировать?</b></div><div class="gp-growth-steps"><div class="gp-growth-step"><b>🏷️</b>Сверь маркировку</div><div class="gp-growth-step"><b>📦</b>Выбери один из 11 боксов</div><div class="gp-growth-step"><b>🚚</b>Полный бокс уедет сам</div></div><p class="gp-growth-desc">Размеры товаров разные. Ошибка отнимает 3 секунды. Таймер запустится после нажатия «Начать смену».</p></section>';
         if(v.daily)html+='<section class="gp-growth">'+gpGrowthHead(v.daily)+gpGrowthDailyHtml(v.daily)+(r?.win?'<button type="button" class="gp-growth-share" data-pb-share>Поделиться результатом ↗</button>':'')+'</section>';
         else if(r?.win)html+='<button type="button" class="gp-growth-share" data-pb-share>Поделиться результатом ↗</button>';
@@ -115,7 +116,7 @@
       finally{busy=false;if(root.isConnected)lock();}
     }
     const move=i=>{if(!busy&&!needsSync&&current?.task&&secs()>0)run({op:'move',revision:current.revision,session:current.session,step:current.step,itemId:current.task.id,choice:i})};
-    root.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||b.disabled)return;if(b.hasAttribute('data-pb-choice'))move(Number(b.dataset.pbChoice));else if(b.hasAttribute('data-pb-start'))run({op:'start',revision:current.revision});else if(b.hasAttribute('data-pb-sync'))run({op:'state'});else if(b.hasAttribute('data-pb-share')&&current?.result?.win)gpGrowthShare(current.result);});
+    root.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||b.disabled)return;if(b.hasAttribute('data-pb-choice'))move(Number(b.dataset.pbChoice));else if(b.hasAttribute('data-pb-start'))run({op:'start',revision:current.revision});else if(b.hasAttribute('data-pb-sync'))run({op:'state'});else if(b.hasAttribute('data-pb-share')&&current?.result?.win)gpGrowthShare(current.result);else if(b.hasAttribute('data-pb-league'))gpLeagueScreen();});
     const tick=setInterval(()=>{if(!root.isConnected){clearInterval(tick);return}lock();if(!busy&&!needsSync&&current?.task&&secs()===0)run({op:'state'})},200);
     run({op:'state'});
   }
@@ -285,7 +286,60 @@
     root.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||b.disabled)return;if(b.hasAttribute('data-dr-home'))renderHome();else if(b.hasAttribute('data-dr-sort'))gpServerPolybox();else if(b.hasAttribute('data-dr-sync'))run({op:'state'});else if(v&&b.hasAttribute('data-dr-claim'))run({op:'claim',revision:v.revision,day:v.day});else if(v&&b.hasAttribute('data-dr-bonus'))run({op:'bonus',revision:v.revision,day:v.day});else if(v&&b.dataset.drThemeAction)run({op:b.dataset.drThemeAction,revision:v.revision,theme:b.dataset.drThemeId})});
     run({op:'state'});
   }
-  function renderHome(){renderHomeOriginal();gpGrowthMount();gpReferralMount();gpDailyMount();}
+  // v0.50.8: server-confirmed weekly competition.
+  const gpLeagueColors={bronze:'#d7a47a',silver:'#bacbd9',gold:'#ffd36a',platinum:'#80dce5',legend:'#c8a9ff'};
+  function gpLeagueCall(period='current'){
+    return new Promise((resolve,reject)=>{
+      const web=window.Telegram?.WebApp;
+      if(!web?.initData||!web.Serverless?.call)return reject(Error('Откройте игру в Telegram'));
+      let done=false;const finish=(err,v)=>{if(done)return;done=true;clearTimeout(timer);if(err)return reject(err);if(!v?.ok||v.version!=='0.50.8'||v.period!==period||!Number.isSafeInteger(v.rp)||!Number.isSafeInteger(v.wins)||!Number.isSafeInteger(v.counted)||!Number.isSafeInteger(v.endsAt)||!Object.hasOwn(gpLeagueColors,v.division?.id)||!Array.isArray(v.leaders)||!Array.isArray(v.badges))return reject(Error('Неверный ответ лиги'));resolve(v)};
+      const timer=setTimeout(()=>finish(Error('Нет ответа сервера')),12000);
+      try{web.Serverless.call('playerLeague',{op:'state',period},finish)}catch(e){finish(e)}
+    });
+  }
+  function gpLeagueCss(){
+    if(document.getElementById('gp-league-css'))return;
+    const css=document.createElement('style');css.id='gp-league-css';css.textContent=`
+.gp-league-card,#gp-league,.gp-league-result{color:#f1f5f9;font-family:system-ui,-apple-system,sans-serif;box-sizing:border-box;min-width:0}.gp-league-card *,#gp-league *,.gp-league-result *{box-sizing:border-box}.gp-league-card,.gp-league-result{margin:8px 0;padding:11px;border:1px solid #6c8499;border-radius:13px;background:radial-gradient(ellipse at 90% 0,#e6a73933,transparent 58%),linear-gradient(145deg,#24405c,#142534);display:flex;align-items:center;gap:9px;box-shadow:0 3px 9px #0005}.gp-league-cup{display:grid;place-items:center;flex:none;width:42px;height:42px;border-radius:11px;border:1px solid #be9b4e;background:linear-gradient(135deg,#594529,#213141);font-size:23px}.gp-league-intro{flex:1;min-width:0}.gp-league-intro b{display:block;color:#ffdd83;font-size:16px;line-height:1.15}.gp-league-intro small{display:block;color:#c5d5e0;font-size:11px;line-height:1.3;margin-top:3px}.gp-league-card button,.gp-league-result button,#gp-league button{border:1px solid #66849a;border-radius:10px;background:#1f3a50;color:#f0f7fa;font:750 13px/1.2 system-ui;min-height:44px;padding:8px;cursor:pointer;touch-action:manipulation;white-space:normal}.gp-league-card button,.gp-league-result button,#gp-league .gp-league-primary{background:linear-gradient(#ffe49b,#eeb63c);border-color:#ffdb76;color:#172432}.gp-league-card button:focus-visible,#gp-league button:focus-visible{outline:2px solid #ffdc7f;outline-offset:2px}
+#gp-league{min-height:100%;overflow-x:hidden;background:radial-gradient(ellipse at 50% 0,#2b4860,transparent 52%),#0a1724;padding:8px max(9px,env(safe-area-inset-right,0px)) 18px max(9px,env(safe-area-inset-left,0px))}.gp-league-page{max-width:480px;margin:auto}.gp-league-top{display:flex;align-items:center;gap:10px;margin-bottom:10px}.gp-league-top h1{font-size:clamp(20px,5vw,25px);margin:0;color:#f3f6fa;font-weight:850;line-height:1.2}.gp-league-top button{width:44px;min-width:44px;font-size:24px!important}.gp-league-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin-bottom:9px}#gp-league button[aria-pressed=true]{color:#ffdc81;background:#4b442c;border-color:#d6b66c}#gp-league button:disabled{opacity:.55}.gp-league-panel{background:linear-gradient(145deg,#1d374d,#102333);border:1px solid #4b687d;border-radius:13px;padding:11px;margin-bottom:9px;box-shadow:0 4px 10px #0004}.gp-league-panel h2{color:#ffdd83;font-size:16px;margin:0 0 7px}.gp-league-panel p{color:#c4d2dd;margin:5px 0;font-size:12px;line-height:1.4}.gp-league-hero{position:relative;overflow:hidden;text-align:center;border-color:var(--lg-accent);background:radial-gradient(ellipse at 50% 0,#ffc95b20,transparent 75%),linear-gradient(145deg,#233d56,#0d202f)}.gp-league-shield{margin:3px auto 5px;width:62px;height:67px;display:grid;place-items:center;clip-path:polygon(0 0,100% 0,95% 67%,50% 100%,5% 67%);background:linear-gradient(140deg,var(--lg-accent),#4a4b53);color:#152331;font-size:32px;font-weight:900}.gp-league-hero h2{font-size:21px;color:var(--lg-accent);margin:3px 0}.gp-league-rp{font-size:35px;font-weight:900;font-variant-numeric:tabular-nums;line-height:1.15}.gp-league-rp small{font-size:14px;color:#c5d5df}.gp-league-meter{height:8px;background:#0a1a28;border-radius:10px;margin:9px 0;overflow:hidden}.gp-league-meter span{display:block;height:100%;background:linear-gradient(90deg,#d49b3f,var(--lg-accent));border-radius:8px}.gp-league-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin-top:10px}.gp-league-stat{min-width:0;text-align:center;padding:8px 2px;background:#0c202f;border:1px solid #456274;border-radius:9px}.gp-league-stat b{display:block;font-size:20px;color:#ffdf87}.gp-league-stat small{display:block;font-size:10px;color:#b9c9d6;margin-top:3px}.gp-league-row{display:grid;grid-template-columns:30px minmax(0,1fr) auto;align-items:center;gap:6px;min-height:42px;padding:7px 5px;border-bottom:1px solid #365265;font-size:12px}.gp-league-row:last-child{border-bottom:0}.gp-league-row[data-me=true]{background:#5b4c2955;border:1px solid #bc9a51;border-radius:8px}.gp-league-rank{color:#a7bac8;text-align:center;font-weight:800}.gp-league-row[data-medal=true] .gp-league-rank{color:#ffd36a}.gp-league-name{min-width:0;overflow-wrap:anywhere;line-height:1.2;font-size:12px;font-weight:750}.gp-league-name small{display:block;color:#adbfcb;font-weight:400;margin-top:2px;font-size:10px}.gp-league-score{color:#ffdb7b;font-weight:850;white-space:nowrap}.gp-league-badges{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.gp-league-badge{display:flex;align-items:center;gap:6px;padding:8px 5px;border-radius:8px;border:1px solid #3e586c;color:#8196a6;font-size:11px;min-height:40px}.gp-league-badge[data-earned=true]{color:var(--lg-badge);border-color:var(--lg-badge);background:#ffffff0b}.gp-league-badge span{font-size:18px}.gp-league-footer{display:flex;gap:6px}.gp-league-footer button{flex:1;min-width:0}.gp-league-primary{width:100%;margin-top:8px}.gp-league-result .gp-league-intro b{font-size:14px}@media(max-width:350px){.gp-league-card{padding:9px}.gp-league-intro b{font-size:14px}.gp-league-panel{padding:8px}.gp-league-stat b{font-size:18px}}
+`;document.head.appendChild(css);
+  }
+  function gpLeagueMount(){
+    if(!gpServerShouldUse()||qaSandbox||liveQATesting)return;
+    const scroll=app.querySelector('.home-scroll');if(!scroll||scroll.querySelector('.gp-league-card'))return;
+    gpLeagueCss();const card=document.createElement('section');card.className='gp-league-card';
+    const anchor=scroll.querySelector('.gp-dr-card')||scroll.querySelector('.home-cta');if(anchor)anchor.after(card);else scroll.prepend(card);
+    const paint=v=>{if(card.isConnected)card.innerHTML='<span class="gp-league-cup" aria-hidden="true">🏆</span><div class="gp-league-intro"><b>Лига склада</b><small>'+(v?stockEscape(v.division.title)+' · '+v.rp+' RP'+(v.position?' · #'+v.position:''):'Еженедельный рейтинг')+'</small></div><button type="button" data-lg-open>В лигу</button>'};
+    paint(null);gpLeagueCall().then(paint).catch(()=>{});
+    card.addEventListener('click',e=>{if(e.target.closest('[data-lg-open]'))gpLeagueScreen()});
+  }
+  function gpLeagueScreen(){
+    if(!gpServerShouldUse()||qaSandbox||liveQATesting)return;
+    clearTimers();gpLeagueCss();
+    app.innerHTML='<main class="screen" id="gp-league"><div class="gp-league-page"><div class="gp-league-top"><button type="button" data-lg-home aria-label="На главную">‹</button><h1>Лига склада</h1></div><div class="gp-league-tabs"><button type="button" data-lg-period="current" aria-pressed="true">Эта неделя</button><button type="button" data-lg-period="previous" aria-pressed="false">Прошлая</button></div><div class="gp-league-content" aria-live="polite"></div></div></main>';
+    const root=app.querySelector('#gp-league'),body=root.querySelector('.gp-league-content');
+    let period='current',request=0;
+    const number=n=>Number.isSafeInteger(n)&&n>=0?n:0;
+    const fmtDate=t=>new Date(t+10800000).toISOString().slice(5,10).split('-').reverse().join('.');
+    function paint(v){
+      const rp=number(v.rp),next=v.next,division=v.division,accent=gpLeagueColors[division.id],pct=next?Math.max(0,Math.min(100,(rp-division.min)/(next.min-division.min)*100)):100;
+      let html='<section class="gp-league-panel gp-league-hero" style="--lg-accent:'+accent+'"><div class="gp-league-shield" aria-hidden="true">★</div><h2>'+stockEscape(division.title)+'</h2><div class="gp-league-rp">'+rp+' <small>RP</small></div><p>'+fmtDate(v.startsAt)+'–'+fmtDate(v.endsAt-1)+' · МСК</p><div class="gp-league-meter" role="progressbar" aria-label="До следующего дивизиона" aria-valuenow="'+Math.round(pct)+'" aria-valuemin="0" aria-valuemax="100"><span style="width:'+pct+'%"></span></div><p>'+(next?'До «'+stockEscape(next.title)+'»: '+Math.max(0,next.min-rp)+' RP':'Высший дивизион')+'</p><div class="gp-league-stats">'+[['Место',v.position?'#'+number(v.position):'—'],['Победы',number(v.wins)],['В зачёте',number(v.counted)+'/10']].map(([label,value])=>'<div class="gp-league-stat"><b>'+value+'</b><small>'+label+'</small></div>').join('')+'</div></section>';
+      html+='<section class="gp-league-panel"><h2>Лучшие кладовщики</h2><p>Участников: '+number(v.participants)+' · Топ 20</p>'+(!v.leaders.length?'<p>Пока нет зачётных смен за эту неделю.</p>':v.leaders.slice(0,20).map(r=>'<div class="gp-league-row" data-me="'+(r.me===true)+'" data-medal="'+(number(r.position)<=3)+'"><div class="gp-league-rank">'+number(r.position)+'</div><div class="gp-league-name">'+stockEscape(r.alias)+(r.me?' · Ты':'')+'<small>Победы: '+number(r.wins)+'</small></div><div class="gp-league-score">'+number(r.rp)+' RP</div></div>').join(''))+'</section>';
+      html+='<section class="gp-league-panel"><h2>Коллекция значков</h2><p>Рекорд недели: '+number(v.bestRP)+' RP</p><div class="gp-league-badges">'+v.badges.filter(b=>Object.hasOwn(gpLeagueColors,b.id)).map(b=>'<div class="gp-league-badge" data-earned="'+(b.unlocked===true)+'" style="--lg-badge:'+gpLeagueColors[b.id]+'"><span>'+(b.unlocked?'★':'○')+'</span><div>'+stockEscape(b.title)+'<br>'+number(b.min)+' RP</div></div>').join('')+'</div></section>';
+      html+='<section class="gp-league-panel"><h2>Правила лиги</h2><p>За полную смену с 11 отправленными полибоксами: 100–150 RP в зависимости от точности. В зачёт идут 10 лучших смен. Новая неделя — понедельник, 00:00 МСК. Значки сохраняются, монеты и XP не меняются.</p><button class="gp-league-primary" type="button" data-lg-sort>В сортировку</button></section><div class="gp-league-footer"><button type="button" data-lg-sync>Обновить</button><button type="button" data-lg-home>На главную</button></div>';
+      body.innerHTML=html;
+    }
+    async function loadLeague(p){
+      period=p;const n=++request;
+      root.querySelectorAll('[data-lg-period]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.lgPeriod===period)));
+      body.innerHTML='<section class="gp-league-panel"><p>Получаем рейтинг из Telegram…</p></section>';
+      try{const v=await gpLeagueCall(p);if(root.isConnected&&n===request)paint(v)}catch{if(root.isConnected&&n===request)body.innerHTML='<section class="gp-league-panel"><p>Не удалось загрузить рейтинг.</p><button type="button" data-lg-sync>Повторить подключение</button></section>'}
+    }
+    root.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||b.disabled)return;if(b.hasAttribute('data-lg-home'))renderHome();else if(b.hasAttribute('data-lg-sort'))gpServerPolybox();else if(b.hasAttribute('data-lg-sync'))loadLeague(period);else if(b.dataset.lgPeriod)loadLeague(b.dataset.lgPeriod)});
+    loadLeague('current');
+  }
+  function renderHome(){renderHomeOriginal();gpGrowthMount();gpReferralMount();gpDailyMount();gpLeagueMount();}
   function renderModeSelect(){renderModeSelectOriginal();if(gpServerShouldUse()){const mode=app.querySelector('[data-action="sorting-intro"] small');if(mode)mode.textContent='11 полибоксов · маркировка и отправка';}}
+
 
 

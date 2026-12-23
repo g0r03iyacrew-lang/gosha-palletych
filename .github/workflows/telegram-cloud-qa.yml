@@ -26,6 +26,8 @@ on:
       - 'cloud/telegram/dailyRewards-test.js'
       - 'cloud/telegram/playerLeague.js'
       - 'cloud/telegram/playerLeague-test.js'
+      - 'cloud/telegram/teamSystem.js'
+      - 'cloud/telegram/teamSystem-test.js'
 
 permissions:
   contents: read
@@ -315,6 +317,66 @@ jobs:
           tgcloud push tgcloud/endpoints/playerLeague.js
           tgcloud migrate --dry-run
 
+      - name: Validate and deploy team system
+        env:
+          TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$TGCLOUD_TOKEN"
+          mkdir -p "$RUNNER_TEMP/gosha-team-system"
+          cd "$RUNNER_TEMP/gosha-team-system"
+          tgcloud init
+          tgcloud pull
+          tgcloud migrate --dry-run 2>&1 | tee baseline.txt
+          grep -q 'No schema changes' baseline.txt
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          p=Path('tgcloud/schema.js')
+          s=p.read_text()
+          assert all(x in s for x in ('users','sorting_qa','cloud_progress_v1','sorting_engine_v1','warehouse_engine_v1','sorting_polybox_v1','game_referral_v1','game_daily_rewards_v1'))
+          if 'game_team_members_v1' not in s:
+              s += '''
+          import { table as tmTable, integer as tmInteger, text as tmText } from 'sdk/db';
+          export const gameTeamMembersV1 = tmTable('game_team_members_v1', {
+            telegramId: tmInteger('telegram_id').primaryKey().notNull(),
+            revision: tmInteger('revision').notNull(),
+            teamCode: tmText('team_code').notNull(),
+            teamName: tmText('team_name').notNull(),
+            captain: tmInteger('captain').notNull(),
+            memberAlias: tmText('member_alias').notNull(),
+            joinedWeek: tmInteger('joined_week').notNull(),
+            baseRp: tmInteger('base_rp').notNull(),
+            baseWins: tmInteger('base_wins').notNull(),
+            leftWeek: tmInteger('left_week').notNull(),
+            exitRp: tmInteger('exit_rp').notNull(),
+            exitWins: tmInteger('exit_wins').notNull()
+          });
+          '''
+              p.write_text(s)
+          PYTHON
+          tgcloud migrate --dry-run --local 2>&1 | tee pending.txt
+          if ! grep -q 'No schema changes' pending.txt; then
+            grep -q 'game_team_members_v1' pending.txt
+            if grep -Ei 'drop table|drop column|manual fix|warning.*drop' pending.txt; then exit 1; fi
+          fi
+          tgcloud push tgcloud/schema.js
+          tgcloud migrate --safe
+          tgcloud migrate --dry-run 2>&1 | tee final-schema.txt
+          grep -q 'No schema changes' final-schema.txt
+          cp "$GITHUB_WORKSPACE/cloud/telegram/polyboxEngine.js" tgcloud/endpoints/polyboxEngine.js
+          cp "$GITHUB_WORKSPACE/cloud/telegram/teamSystem.js" tgcloud/endpoints/teamSystem.js
+          cp "$GITHUB_WORKSPACE/cloud/telegram/teamSystem-test.js" tgcloud/endpoints/teamSystemTest.js
+          tgcloud run endpoints/teamSystemTest '{}' 2>&1 | tee test.txt
+          grep -q 'PASS concurrent last slots never exceed limit' test.txt
+          grep -q 'PASS verified final move contributes exactly once' test.txt
+          grep -q 'PASS midweek team hopping blocked' test.txt
+          grep -q 'PASS all collective goals completed' test.txt
+          grep -q 'PASS test rows cleaned' test.txt
+          test "$(grep -c 'PASS ' test.txt)" -ge 52
+          rm tgcloud/endpoints/teamSystemTest.js
+          tgcloud push tgcloud/endpoints/teamSystem.js
+          tgcloud migrate --dry-run
+
       - name: Prepare QA Mini App
         run: |
           mkdir -p "$RUNNER_TEMP/gosha-cloud"
@@ -350,7 +412,7 @@ jobs:
           <body>
 
           <h1>Гоша Паллетыч</h1>
-          <p>v0.50.8 — Player League</p>
+          <p>v0.50.9 — Team System</p>
           <div class="panel"><a id="openGame" href="/game/index.html" style="display:block;background:#ffc94f;color:#142030;border-radius:12px;padding:14px;text-align:center;font-weight:700;text-decoration:none">Открыть полную игру</a><p><small>Полная игра с Cloud Save, новой сортировкой на 11 полибоксов и серверной раскладкой. Приглашения друзей, задания дня и календарь подарков. Старый адрес сохраняется.</small></p></div>
 
           <div class="panel">
@@ -389,7 +451,7 @@ jobs:
           app?.expand();
 
           const $ = id => document.getElementById(id);
-          $('openGame').href='/game/index.html?v=0.50.8'+location.hash;
+          $('openGame').href='/game/index.html?v=0.50.9'+location.hash;
 
           function call(name, input = {}) {
             return new Promise((resolve,reject) => {
@@ -469,6 +531,9 @@ jobs:
               const league = await call('playerLeague',{op:'state',period:'current'});
               if(!league.ok || league.version!=='0.50.8' || !Number.isSafeInteger(league.rp) || !Array.isArray(league.leaders) || league.cap!==10) throw new Error('Player League API');
               $('result').textContent += '✅ Player League работает\n';
+              const team = await call('teamSystem',{op:'state'});
+              if(!team.ok || team.version!=='0.50.9' || !Number.isSafeInteger(team.revision) || !Array.isArray(team.leaders) || team.limit!==8) throw new Error('Team System API');
+              $('result').textContent += '✅ Team System работает\n';
               $('result').textContent += '✅ Cloud QA пройден';
 
             } catch(e) {

@@ -19,6 +19,7 @@ on:
       - 'cloud/telegram/polyboxEngine.js'
       - 'cloud/telegram/polybox-engine-client.js'
       - 'cloud/telegram/polybox-engine-test.js'
+      - 'cloud/telegram/polybox-design-test.cjs'
 
 permissions:
   contents: read
@@ -38,6 +39,9 @@ jobs:
         uses: actions/checkout@v4
         with:
           persist-credentials: false
+
+      - name: Verify the mobile polybox interface
+        run: node cloud/telegram/polybox-design-test.cjs
 
       - name: Install Telegram CLI
         run: npm install -g @tgcloud/cli@0.3.0 --ignore-scripts
@@ -217,7 +221,7 @@ jobs:
           <body>
 
           <h1>Гоша Паллетыч</h1>
-          <p>v0.50.4 — Polybox Sorting Engine</p>
+          <p>v0.50.4.1 — Polybox Design</p>
           <div class="panel"><a id="openGame" href="/game/index.html" style="display:block;background:#ffc94f;color:#142030;border-radius:12px;padding:14px;text-align:center;font-weight:700;text-decoration:none">Открыть полную игру</a><p><small>Полная игра с Cloud Save, новой сортировкой на 11 полибоксов и серверной раскладкой. Старый адрес сохраняется.</small></p></div>
 
           <div class="panel">
@@ -256,7 +260,7 @@ jobs:
           app?.expand();
 
           const $ = id => document.getElementById(id);
-          $('openGame').href='/game/index.html?v=0.50.4'+location.hash;
+          $('openGame').href='/game/index.html?v=0.50.4.1'+location.hash;
 
           function call(name, input = {}) {
             return new Promise((resolve,reject) => {

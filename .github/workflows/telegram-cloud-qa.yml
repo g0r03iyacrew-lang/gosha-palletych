@@ -24,6 +24,8 @@ on:
       - 'cloud/telegram/referral-test.js'
       - 'cloud/telegram/dailyRewards.js'
       - 'cloud/telegram/dailyRewards-test.js'
+      - 'cloud/telegram/playerLeague.js'
+      - 'cloud/telegram/playerLeague-test.js'
 
 permissions:
   contents: read
@@ -288,6 +290,31 @@ jobs:
           tgcloud push tgcloud/endpoints/dailyRewards.js
           tgcloud migrate --dry-run
 
+      - name: Validate and deploy player league
+        env:
+          TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$TGCLOUD_TOKEN"
+          mkdir -p "$RUNNER_TEMP/gosha-player-league"
+          cd "$RUNNER_TEMP/gosha-player-league"
+          tgcloud init
+          tgcloud pull
+          tgcloud migrate --dry-run 2>&1 | tee baseline.txt
+          grep -q 'No schema changes' baseline.txt
+          cp "$GITHUB_WORKSPACE/cloud/telegram/polyboxEngine.js" tgcloud/endpoints/polyboxEngine.js
+          cp "$GITHUB_WORKSPACE/cloud/telegram/playerLeague.js" tgcloud/endpoints/playerLeague.js
+          cp "$GITHUB_WORKSPACE/cloud/telegram/playerLeague-test.js" tgcloud/endpoints/playerLeagueTest.js
+          tgcloud run endpoints/playerLeagueTest '{}' 2>&1 | tee test.txt
+          grep -q 'PASS concurrent final move earns RP exactly once' test.txt
+          grep -q 'PASS best ten shift cap' test.txt
+          grep -q 'PASS equal RP tie rank' test.txt
+          grep -q 'PASS test rows cleaned' test.txt
+          test "$(grep -c 'PASS ' test.txt)" -ge 45
+          rm tgcloud/endpoints/playerLeagueTest.js
+          tgcloud push tgcloud/endpoints/playerLeague.js
+          tgcloud migrate --dry-run
+
       - name: Prepare QA Mini App
         run: |
           mkdir -p "$RUNNER_TEMP/gosha-cloud"
@@ -323,7 +350,7 @@ jobs:
           <body>
 
           <h1>Гоша Паллетыч</h1>
-          <p>v0.50.7 — Daily Rewards</p>
+          <p>v0.50.8 — Player League</p>
           <div class="panel"><a id="openGame" href="/game/index.html" style="display:block;background:#ffc94f;color:#142030;border-radius:12px;padding:14px;text-align:center;font-weight:700;text-decoration:none">Открыть полную игру</a><p><small>Полная игра с Cloud Save, новой сортировкой на 11 полибоксов и серверной раскладкой. Приглашения друзей, задания дня и календарь подарков. Старый адрес сохраняется.</small></p></div>
 
           <div class="panel">
@@ -362,7 +389,7 @@ jobs:
           app?.expand();
 
           const $ = id => document.getElementById(id);
-          $('openGame').href='/game/index.html?v=0.50.7'+location.hash;
+          $('openGame').href='/game/index.html?v=0.50.8'+location.hash;
 
           function call(name, input = {}) {
             return new Promise((resolve,reject) => {
@@ -439,6 +466,9 @@ jobs:
               const daily = await call('dailyRewards',{op:'state'});
               if(!daily.ok || daily.version!=='0.50.7' || daily.calendar?.gifts?.length!==30 || !Number.isSafeInteger(daily.tokens) || !Array.isArray(daily.themes)) throw new Error('Daily Rewards API');
               $('result').textContent += '✅ Daily Rewards работает\n';
+              const league = await call('playerLeague',{op:'state',period:'current'});
+              if(!league.ok || league.version!=='0.50.8' || !Number.isSafeInteger(league.rp) || !Array.isArray(league.leaders) || league.cap!==10) throw new Error('Player League API');
+              $('result').textContent += '✅ Player League работает\n';
               $('result').textContent += '✅ Cloud QA пройден';
 
             } catch(e) {
@@ -764,5 +794,6 @@ jobs:
               print("\n".join(failures[:8]))
               raise SystemExit(1)
           PY
+
 
 

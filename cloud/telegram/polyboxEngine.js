@@ -38,8 +38,30 @@ function recordDaily(s,now,dispatched){
  }
  s.daily={day:d.day,correct:d.correct,sent:d.sent,combo:d.combo,streak:d.streak,last:d.last,days:d.days};
 }
+// League is part of the same compare-and-swap write as the verified shift.
+export const LEAGUE_CAP=10, WEEK=7*DAY;
+export const DIVISIONS=[{id:'bronze',title:'Бронза',min:0},{id:'silver',title:'Серебро',min:300},{id:'gold',title:'Золото',min:600},{id:'platinum',title:'Платина',min:1000},{id:'legend',title:'Легенда',min:1400}];
+export const weekIndex=now=>Math.floor((now+MOSCOW+3*DAY)/WEEK);
+export const weekStart=week=>week*WEEK-MOSCOW-3*DAY;
+const emptyWeek=week=>({week,scores:[],wins:0,rp:0});
+export function leagueView(s,now,period='current'){
+ const week=weekIndex(now)-(period==='previous'?1:0), l=s.league||{};
+ const w=[l.current,l.previous].find(x=>x?.week===week)||emptyWeek(week);
+ const bestRP=safe(l.bestRP)?l.bestRP:0, rp=w.rp||0;
+ const division=DIVISIONS.filter(d=>rp>=d.min).pop(),next=DIVISIONS.find(d=>d.min>rp)||null;
+ return {week,startsAt:weekStart(week),endsAt:weekStart(week+1),rp,wins:w.wins||0,counted:w.scores?.length||0,cap:LEAGUE_CAP,bestRP,division,next,alias: l.alias?'Кладовщик '+l.alias:null,badges:DIVISIONS.slice(1).map(d=>({...d,unlocked:bestRP>=d.min}))};
+}
+export function recordLeague(s,now){
+ const week=weekIndex(now);
+ const l=s.league||{alias:Array.from({length:10},()=>Math.floor(Math.random()*36).toString(36)).join('').toUpperCase(),current:null,previous:null,bestRP:0};
+ if(l.current?.week!==week){l.previous=l.current?.week===week-1?l.current:null;l.current=emptyWeek(week)}
+ const w=l.current, points=100+Math.floor(50*s.correct/Math.max(1,s.correct+s.wrong)), old=w.rp;
+ w.wins++;w.scores=[...w.scores,points].sort((a,b)=>b-a).slice(0,LEAGUE_CAP);w.rp=w.scores.reduce((a,b)=>a+b,0);
+ l.bestRP=Math.max(l.bestRP,w.rp);s.league=l;
+ return {leagueRp:points,leagueDelta:w.rp-old};
+}
 export function blank(){
- return {session:0,status:'lobby',level:1,step:0,correct:0,wrong:0,combo:0,maxCombo:0,score:0,sourceIndex:0,itemIndex:0,sources:[],bins:ROUTES.map(()=>({volume:0,items:0,sent:0,contents:[]})),dispatches:[],totals:{completed:0,wins:0,score:0,sorted:0,sent:0},feedback:null,result:null,daily:null};
+ return {session:0,status:'lobby',level:1,step:0,correct:0,wrong:0,combo:0,maxCombo:0,score:0,sourceIndex:0,itemIndex:0,sources:[],bins:ROUTES.map(()=>({volume:0,items:0,sent:0,contents:[]})),dispatches:[],totals:{completed:0,wins:0,score:0,sorted:0,sent:0},feedback:null,result:null,daily:null,league:null};
 }
 export function manifest(){
  let id=0;const items=[];
@@ -62,12 +84,13 @@ export function manifest(){
  return shuffle(packs).map(p=>shuffle(p.goods));
 }
 function start(old,now){
- return {...blank(),session:old.session+1,level:old.result?.win?Math.min(3,old.level+1):old.level,status:'active',sources:manifest(),deadline:now+240000,totals:copy(old.totals),daily:copy(old.daily||null)};
+ return {...blank(),session:old.session+1,level:old.result?.win?Math.min(3,old.level+1):old.level,status:'active',sources:manifest(),deadline:now+240000,totals:copy(old.totals),daily:copy(old.daily||null),league:copy(old.league||null)};
 }
 function task(s){return s.sources[s.sourceIndex]?.[s.itemIndex]||null}
-function finish(s,reason){
+function finish(s,reason,now){
  const win=reason==='complete'&&s.dispatches.length===ROUTES.length;
  s.status='finished';s.result={win,reason,correct:s.correct,wrong:s.wrong,score:s.score,dispatched:s.dispatches.length,maxCombo:s.maxCombo};
+ if(win)Object.assign(s.result,recordLeague(s,now));
  s.totals.completed++;s.totals.wins+=Number(win);s.totals.score+=s.score;
 }
 export function validate(input){
@@ -78,7 +101,7 @@ export function validate(input){
 }
 export function transition(old,revision,input,now){
  let s=copy(old);const out=(changed=false,code='OK')=>({s,changed,code});
- if(s.status==='active'&&now>=s.deadline){finish(s,'timeout');return out(true,'TIMEOUT')}
+ if(s.status==='active'&&now>=s.deadline){finish(s,'timeout',now);return out(true,'TIMEOUT')}
  if(input.op==='state')return out();
  if(input.revision!==revision)return out(false,'CONFLICT');
  if(input.op==='start'){if(s.status==='active')return out(false,'ACTIVE');s=start(s,now);return out(true)}
@@ -86,7 +109,7 @@ export function transition(old,revision,input,now){
  if(s.status!=='active'||input.session!==s.session||input.step!==s.step||!t||input.itemId!==t.id)return out(false,'CONFLICT');
  if(input.choice!==t.route){
   s.wrong++;s.combo=0;s.deadline-=3000;s.feedback={type:'wrong',choice:input.choice,route:t.route};
-  if(now>=s.deadline)finish(s,'timeout');return out(true);
+  if(now>=s.deadline)finish(s,'timeout',now);return out(true);
  }
  const b=s.bins[t.route];if(b.volume+t.volume>CAPACITY)throw new Error('Capacity invariant');
  b.volume+=t.volume;b.items++;b.contents.push(t.productId);
@@ -100,7 +123,7 @@ export function transition(old,revision,input,now){
  s.itemIndex++;let replaced=false;
  if(s.itemIndex===s.sources[s.sourceIndex].length){s.sourceIndex++;s.itemIndex=0;replaced=!!s.sources[s.sourceIndex]}
  s.feedback={type:'correct',points,route:t.route,productId:t.productId,volume:t.volume,dispatched,replaced};
- if(!task(s))finish(s,'complete');
+ if(!task(s))finish(s,'complete',now);
  return out(true);
 }
 async function read(id){
@@ -113,7 +136,7 @@ function response(s,revision,code){
  return {ok:true,version:VERSION,mode:'server',revision,code,serverTime:Date.now(),session:s.session,status:s.status,level:s.level,step:s.step,correct:s.correct,wrong:s.wrong,score:s.score,combo:s.combo,maxCombo:s.maxCombo,deadline:s.deadline||0,
   capacity:CAPACITY,routeCount:ROUTES.length,routes:ROUTES,totalItems:s.sources.reduce((a,b)=>a+b.length,0),totalVolume:TOTAL_VOLUME,sortedVolume:s.dispatches.length*CAPACITY+s.bins.reduce((n,b)=>n+b.volume,0),sourceIndex:s.sourceIndex,sourceCount:s.sources.length,sourceRemaining:remaining.length,sourceVolume:remaining.reduce((n,g)=>n+g.volume,0),sourceGoods:remaining.map(g=>g.productId),
   task:t?{id:t.id,productId:t.productId,volume:t.volume,routeCode:ROUTES[t.route].code,routeLabel:ROUTES[t.route].label,destination:ROUTES[t.route].destination}:null,
-  bins:s.bins,dispatches:s.dispatches.map(({contents,...d})=>d),totals:s.totals,daily:dailyView(s,Date.now()),feedback:s.feedback,result:s.result};
+  bins:s.bins,dispatches:s.dispatches.map(({contents,...d})=>d),totals:s.totals,daily:dailyView(s,Date.now()),league:leagueView(s,Date.now()),feedback:s.feedback,result:s.result};
 }
 export default async function(input,ctx){
  const id=ctx?.initData?.user?.id;if(!safe(id)||id===0)throw err('Telegram authorization required','NO_TELEGRAM_USER');
@@ -124,3 +147,4 @@ export default async function(input,ctx){
  if(result.rowsAffected!==1){const fresh=await read(id);return response(fresh.s,fresh.revision,'CONFLICT')}
  return response(t.s,next,t.code);
 }
+

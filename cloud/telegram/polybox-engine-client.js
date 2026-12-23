@@ -46,6 +46,7 @@
 @keyframes pb-confirm{0%{filter:brightness(1.35)}100%{filter:brightness(1)}}@keyframes pb-shake{0%,100%{transform:translateX(0)}30%{transform:translateX(-2px)}70%{transform:translateX(2px)}}@media(prefers-reduced-motion:reduce){#gp-polybox *{animation:none!important;transition:none!important}}
 @media(max-width:350px){#gp-polybox .pb-body{padding:0}#gp-polybox .pb-yard{padding:5px}#gp-polybox .pb-grid{gap:3px}#gp-polybox .pb-slot{padding:2px 1px 4px}#gp-polybox .pb-num{left:2px;top:3px}#gp-polybox .pb-slot strong.pb-long{font-size:8px}#gp-polybox .pb-source{grid-template-columns:minmax(0,.75fr) minmax(0,1.7fr);gap:5px;padding:6px}#gp-polybox .pb-stat small{font-size:9px}#gp-polybox .pb-lane{font-size:9px}}
 </style><div class="pb-body" id="gp-poly-body"><section class="info-card" style="padding:14px">Подключение к Telegram…</section></div></main>`;
+    gpGrowthCss();
     const root=app.querySelector('#gp-polybox'),body=root.querySelector('#gp-poly-body');
     const esc=x=>stockEscape(String(x??''));
     const product=id=>PRODUCTS.find(p=>p.id===id);
@@ -73,6 +74,11 @@
         html+='<section class="pb-source"><div class="pb-inbound">'+model(v.sourceVolume,v.capacity)+'<b>Входящий '+(v.sourceIndex+1)+'/'+v.sourceCount+'</b>'+meter(v.sourceVolume,v.capacity)+'<small>Осталось '+v.sourceRemaining+' шт.</small></div><div class="pb-item-wrap"><div class="pb-item">'+art(t.productId)+'<div><b>'+esc(p?.name||t.productId)+'</b><div class="pb-label">'+esc(p?skuFor(p):t.productId)+' · '+t.volume+'/'+v.capacity+' об.</div></div></div><div class="pb-tag"><small>МАРКИРОВКА</small><strong class="pb-route '+(label.length>10?'pb-long-mark':'')+'">'+esc(label)+'</strong><span class="pb-barcode" aria-hidden="true"></span></div></div></section>';
       }else{
         html+='<section class="pb-ready"><h2>'+(r?(r.win?'Квадрат закрыт!':'Смена не завершена'):'Квадрат готов')+'</h2><p>'+(r?'Отправлено '+r.dispatched+' из 11 · ошибок '+r.wrong:'11 направлений · распределяй товары по маркировке')+'</p><button class="cta" data-pb-start>'+(r?'Следующая смена':'Начать смену')+'</button></section>';
+      }
+      if(!v.task){
+        if(!r&&v.session===0)html+='<section class="gp-growth"><div class="gp-growth-title"><b>Как сортировать?</b></div><div class="gp-growth-steps"><div class="gp-growth-step"><b>🏷️</b>Сверь маркировку</div><div class="gp-growth-step"><b>📦</b>Выбери один из 11 боксов</div><div class="gp-growth-step"><b>🚚</b>Полный бокс уедет сам</div></div><p class="gp-growth-desc">Размеры товаров разные. Ошибка отнимает 3 секунды. Таймер запустится после нажатия «Начать смену».</p></section>';
+        if(v.daily)html+='<section class="gp-growth">'+gpGrowthHead(v.daily)+gpGrowthDailyHtml(v.daily)+(r?.win?'<button type="button" class="gp-growth-share" data-pb-share>Поделиться результатом ↗</button>':'')+'</section>';
+        else if(r?.win)html+='<button type="button" class="gp-growth-share" data-pb-share>Поделиться результатом ↗</button>';
       }
       let feedback='Сверь маркировку и нажми нужный полибокс.';
       if(f?.type==='wrong')feedback='✕ Пересорт · товар не переложен · −3 с';
@@ -108,7 +114,63 @@
       finally{busy=false;if(root.isConnected)lock();}
     }
     const move=i=>{if(!busy&&!needsSync&&current?.task&&secs()>0)run({op:'move',revision:current.revision,session:current.session,step:current.step,itemId:current.task.id,choice:i})};
-    root.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||b.disabled)return;if(b.hasAttribute('data-pb-choice'))move(Number(b.dataset.pbChoice));else if(b.hasAttribute('data-pb-start'))run({op:'start',revision:current.revision});else if(b.hasAttribute('data-pb-sync'))run({op:'state'});});
+    root.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||b.disabled)return;if(b.hasAttribute('data-pb-choice'))move(Number(b.dataset.pbChoice));else if(b.hasAttribute('data-pb-start'))run({op:'start',revision:current.revision});else if(b.hasAttribute('data-pb-sync'))run({op:'state'});else if(b.hasAttribute('data-pb-share')&&current?.result?.win)gpGrowthShare(current.result);});
     const tick=setInterval(()=>{if(!root.isConnected){clearInterval(tick);return}lock();if(!busy&&!needsSync&&current?.task&&secs()===0)run({op:'state'})},200);
     run({op:'state'});
   }
+
+
+  // Player Experience v0.50.5. Real daily progress from polyboxEngine; no local rewards.
+  function gpGrowthCss(){
+    if(document.getElementById('gp-growth-css'))return;
+    const style=document.createElement('style');style.id='gp-growth-css';
+    style.textContent=`
+.gp-growth{box-sizing:border-box;min-width:0;margin:8px 0;padding:12px;border:1px solid #617588;border-radius:14px;background:radial-gradient(ellipse at 92% 0,#bb8a251c,transparent 58%),linear-gradient(150deg,#1b364c,#0c1c2a 78%);color:#eaf3f9;font-family:system-ui,-apple-system,sans-serif;box-shadow:0 3px 12px #0004,inset 0 1px #ffffff18}
+.gp-growth *{box-sizing:border-box}.gp-growth-head{display:flex;align-items:center;gap:8px;min-width:0;margin-bottom:8px}.gp-growth-medal{width:37px;height:37px;display:grid;place-items:center;flex:none;border-radius:10px;font-size:23px;background:linear-gradient(145deg,#ffe28a,#c88c1b);color:#392805;box-shadow:inset 0 1px #ffefb9,0 3px 6px #0004}.gp-growth-title{min-width:0;flex:1}.gp-growth-title b{display:block;color:#ffdd79;font-size:16px;line-height:1.15}.gp-growth-title small{display:block;font-size:10px;color:#b5c8d6;margin-top:3px}.gp-growth-streak{flex:none;padding:5px 6px;background:#151e29;border:1px solid #ad8c4d;border-radius:7px;text-align:center;color:#ffdb7c;font-size:11px;font-weight:800;line-height:1.2}.gp-growth-tasks{display:grid;gap:6px;margin:9px 0}.gp-growth-task{display:grid;grid-template-columns:1fr auto;gap:4px 8px;align-items:center;font-size:12px;font-weight:600;line-height:1.18}.gp-growth-task strong{color:#ffdc79;font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}.gp-growth-task[data-done=true] strong{color:#94edb2}.gp-growth-meter{height:5px;grid-column:1/-1;background:#07141e;border-radius:4px;overflow:hidden}.gp-growth-meter i{height:100%;display:block;background:linear-gradient(90deg,#ffb631,#ffdf81);border-radius:4px}.gp-growth-task[data-done=true] .gp-growth-meter i{background:#80dfa6}
+.gp-growth-actions{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:6px;margin-top:10px}.gp-growth button,.gp-growth-share{font:800 12px/1.2 system-ui,-apple-system,sans-serif;min-height:44px;border-radius:9px;border:1px solid #5b778a;padding:6px 8px;background:#223c51;color:#f0f7fb;text-align:center;cursor:pointer;white-space:normal;touch-action:manipulation}.gp-growth button[data-growth-go]{background:linear-gradient(#ffdf80,#f2b634);color:#1e2831;border-color:#ffe386;box-shadow:inset 0 1px #fff5}.gp-growth button:disabled{opacity:.55}.gp-growth button:focus-visible,.gp-growth-share:focus-visible{outline:2px solid #ffdc79;outline-offset:2px}.gp-growth-desc{font-size:11px;color:#b4c9d7;line-height:1.35;margin:5px 0 0}.gp-growth-status{font-size:12px;line-height:1.3;color:#b8cedc;margin:8px 0;min-height:16px}.gp-growth-badge{color:#9df2b9;font-size:12px;font-weight:800;margin:8px 0 4px}.gp-growth-retry{margin:4px 0 0;width:100%}.gp-growth-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;text-align:center;margin:10px 0}.gp-growth-step{padding:7px 3px;border:1px solid #456274;background:#122637;border-radius:8px;font-size:10px;line-height:1.25;color:#d6e5ed}.gp-growth-step b{display:block;font-size:20px;margin-bottom:3px}.gp-growth-share{display:block;width:100%;margin:7px 0 0}.gp-growth-share:active,.gp-growth button:active{filter:brightness(.91)}
+@media(max-width:350px){.gp-growth{padding:9px}.gp-growth-title b{font-size:14px}.gp-growth-task{font-size:11px}.gp-growth-streak{font-size:10px}.gp-growth-actions{gap:4px}.gp-growth button{font-size:11px}}
+`;
+    document.head.appendChild(style);
+  }
+  function gpGrowthShare(result){
+    const link='https://t.me/GoshaPalletychbot/cloudqa';
+    const message=result?.win
+     ? 'Я закрыл квадрат сортировки в «Гоша Паллетыч»! '+result.dispatched+'/11 полибоксов, '+result.score+' очков. Попробуй и ты!'
+     : 'Заходи на склад Гоши Паллетыча! Сортируй товары, развивай склад и выполняй задания дня.';
+    const url='https://t.me/share/url?url='+encodeURIComponent(link)+'&text='+encodeURIComponent(message);
+    const web=window.Telegram?.WebApp;
+    if(typeof web?.openTelegramLink==='function')web.openTelegramLink(url);
+    else window.open(url,'_blank','noopener,noreferrer');
+  }
+  function gpGrowthDailyHtml(d){
+    if(!d||!d.goals)return '<p class="gp-growth-status" role="status">Задания дня пока недоступны</p>';
+    const tasks=[['correct','Правильно рассортировать'],['sent','Отправить полибоксы'],['combo','Комбо без ошибок']];
+    return '<div class="gp-growth-tasks">'+tasks.map(([key,label])=>{
+      const goal=Number(d.goals[key]),value=Math.min(goal,Math.max(0,Number(d[key])||0));
+      return '<div class="gp-growth-task" data-done="'+(value>=goal)+'"><span>'+label+'</span><strong>'+ (value>=goal?'✓ ':'')+value+'/'+goal+'</strong><div class="gp-growth-meter" role="progressbar" aria-label="'+label+'" aria-valuemin="0" aria-valuemax="'+goal+'" aria-valuenow="'+value+'"><i style="width:'+value/goal*100+'%"></i></div></div>';
+    }).join('')+'</div>'+(d.completed?'<p class="gp-growth-badge">✓ Значок «Мастер дня» получен · дней: '+Number(d.days)+'</p>':'<p class="gp-growth-desc">Выполни все три цели — получи значок «Мастер дня».</p>')+'<p class="gp-growth-desc">Обновление в 00:00 МСК.</p>';
+  }
+  function gpGrowthHead(d){
+    return '<div class="gp-growth-head"><span class="gp-growth-medal" aria-hidden="true">🏆</span><div class="gp-growth-title"><b>Задания дня</b><small>Серверная сортировка · 11 маршрутов</small></div>'+(d?'<span class="gp-growth-streak">🔥 '+Number(d.streak||0)+' дн.</span>':'')+'</div>';
+  }
+  function gpGrowthMount(){
+    if(!gpServerShouldUse()||qaSandbox||liveQATesting)return;
+    const root=app.querySelector('.home-scroll');if(!root||root.querySelector('.gp-growth'))return;
+    gpGrowthCss();
+    const card=document.createElement('section');card.className='gp-growth';card.setAttribute('aria-label','Задания дня');
+    const anchor=root.querySelector('.home-cta');
+    if(anchor)anchor.after(card);else root.prepend(card);
+    let request=0;
+    const paint=(v,error=false)=>{
+      if(!card.isConnected)return;
+      const d=v?.daily;
+      card.innerHTML=gpGrowthHead(d)+(error?'<p class="gp-growth-status" role="status">Не удалось загрузить прогресс.</p><button class="gp-growth-retry" type="button" data-growth-retry>Повторить подключение</button>':v?gpGrowthDailyHtml(d):'<p class="gp-growth-status" role="status">Получаем прогресс с сервера…</p>')+
+        '<div class="gp-growth-actions"><button type="button" data-growth-go>'+(v?.task?'Продолжить сортировку':'В сортировку')+'</button><button type="button" data-growth-share>Пригласить друга ↗</button></div>';
+    };
+    const read=async()=>{const token=++request;paint(null);try{const v=await gpPolyboxCall({op:'state'});if(!v?.ok||v.mode!=='server')throw Error('server');if(token===request)paint(v)}catch{if(token===request)paint(null,true)}};
+    card.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.hasAttribute('data-growth-go'))gpServerPolybox();else if(b.hasAttribute('data-growth-share'))gpGrowthShare();else if(b.hasAttribute('data-growth-retry'))read()});
+    const mode=root.querySelector('[data-action="sorting-intro"] small');if(mode)mode.textContent='11 полибоксов';
+    read();
+  }
+  function renderHome(){renderHomeOriginal();gpGrowthMount();}
+  function renderModeSelect(){renderModeSelectOriginal();if(gpServerShouldUse()){const mode=app.querySelector('[data-action="sorting-intro"] small');if(mode)mode.textContent='11 полибоксов · маркировка и отправка';}}

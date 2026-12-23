@@ -48,6 +48,7 @@
 </style><div class="pb-body" id="gp-poly-body"><section class="info-card" style="padding:14px">Подключение к Telegram…</section></div></main>`;
     gpGrowthCss();
     const root=app.querySelector('#gp-polybox'),body=root.querySelector('#gp-poly-body');
+    gpDailyCss();gpDailyApply(root);gpDailyCall().then(v=>gpDailyApply(root,v)).catch(()=>{});
     const esc=x=>stockEscape(String(x??''));
     const product=id=>PRODUCTS.find(p=>p.id===id);
     const art=id=>product(id)?storageImage({...product(id),qty:1}):'📦';
@@ -214,6 +215,77 @@
     card.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;if(b.hasAttribute('data-ref-retry')){read();return}if(b.hasAttribute('data-ref-share')){gpGrowthShare();return}if(b.hasAttribute('data-ref-copy')){const field=card.querySelector('.gp-ref-link'),status=card.querySelector('.gp-ref-status');try{if(!navigator.clipboard?.writeText)throw Error();await navigator.clipboard.writeText(field.value);status.textContent='✓ Ссылка скопирована'}catch{field.focus();field.select();let ok=false;try{ok=document.execCommand('copy')}catch{}status.textContent=ok?'✓ Ссылка скопирована':'Ссылка выделена — скопируй её вручную.'}}});
     read();
   }
-  function renderHome(){renderHomeOriginal();gpGrowthMount();gpReferralMount();}
+  // Daily calendar and cosmetic wallet are server-authoritative, separate from the original economy.
+  let gpDailyCache=null;
+  const gpDailyThemes={classic:{title:'Классика',color:'#ffcc54',bg:'#193348'},mint:{title:'Зелёный квадрат',color:'#94efc0',bg:'#174f43'},ice:{title:'Северный склад',color:'#a7ddff',bg:'#254f74'},sunset:{title:'Огни склада',color:'#ffbc83',bg:'#633b41'}};
+  const gpDailyBadges=['Первый подарок','Неделя на складе','30 выходов','30 дней подряд'];
+  function gpDailyCall(input={op:'state'}){
+    return new Promise((resolve,reject)=>{
+      const web=window.Telegram?.WebApp;
+      if(!web?.initData||!web.Serverless?.call)return reject(Error('Откройте игру в Telegram'));
+      let done=false;const finish=(err,v)=>{if(done)return;done=true;clearTimeout(timer);if(err)return reject(err);if(!v?.ok||v.version!=='0.50.7'||!Number.isSafeInteger(v.revision)||!Number.isSafeInteger(v.day)||!Number.isSafeInteger(v.tokens)||!Number.isSafeInteger(v.streak)||!Number.isSafeInteger(v.calendar?.claimed)||!Number.isSafeInteger(v.calendar?.cycle)||v.calendar?.gifts?.length!==30||!v.calendar.gifts.every(Number.isSafeInteger)||!v.bonus||!Array.isArray(v.themes))return reject(Error('Неверный ответ календаря'));
+        if(!gpDailyCache||v.revision>gpDailyCache.revision||v.revision===gpDailyCache.revision&&v.day>=gpDailyCache.day)gpDailyCache=v;
+        resolve(v);
+      };
+      const timer=setTimeout(()=>finish(Error('Нет ответа сервера')),12000);
+      try{web.Serverless.call('dailyRewards',input,finish)}catch(e){finish(e)}
+    });
+  }
+  function gpDailyCss(){
+    if(document.getElementById('gp-daily-css'))return;
+    const style=document.createElement('style');style.id='gp-daily-css';style.textContent=`
+.gp-dr-card,#gp-daily{font-family:system-ui,-apple-system,sans-serif;color:#f1f6fa;box-sizing:border-box;min-width:0}.gp-dr-card * ,#gp-daily *{box-sizing:border-box}.gp-dr-card{margin:8px 0;padding:11px;border:1px solid #977b48;border-radius:14px;background:radial-gradient(ellipse at 100% 0,#e6a73933,transparent 58%),linear-gradient(145deg,#283950,#132637);box-shadow:0 3px 12px #0005,inset 0 1px #fff2}.gp-dr-head{display:flex;align-items:center;gap:8px;min-width:0}.gp-dr-gift{flex:none;display:grid;place-items:center;width:42px;height:42px;border-radius:10px;background:linear-gradient(145deg,#ffe4a3,#d6982c);box-shadow:inset 0 1px #fff5;color:#2d230c;font-size:23px}.gp-dr-title{min-width:0;flex:1}.gp-dr-title b{display:block;color:#ffdd83;font-size:16px;line-height:1.15}.gp-dr-title small{display:block;color:#c3d2db;font-size:11px;margin-top:3px;line-height:1.3}.gp-dr-card button{min-height:44px;min-width:0;padding:7px 8px;color:#192531;background:linear-gradient(#ffe49b,#eeb63c);border:1px solid #ffdb76;border-radius:9px;font:800 12px/1.2 system-ui;cursor:pointer;touch-action:manipulation}.gp-dr-card button[data-dr-open]{max-width:42%;white-space:normal}.gp-dr-card button:focus-visible,#gp-daily button:focus-visible{outline:2px solid #ffe08a;outline-offset:2px}
+#gp-daily{background:radial-gradient(ellipse at 50% 0,#274558,transparent 58%),#0b1826;padding:8px max(9px,env(safe-area-inset-right,0px)) 18px max(9px,env(safe-area-inset-left,0px));min-height:100%;overflow-x:hidden}.gp-dr-page{max-width:480px;margin:auto}.gp-dr-top{display:flex;align-items:center;gap:9px;min-height:46px;margin:0 0 10px}.gp-dr-top h1{font-size:clamp(19px,5vw,25px);line-height:1.1;margin:0;font-weight:850;color:#f7f9fc}.gp-dr-top button{width:44px;min-width:44px;height:44px;font-size:26px!important}.gp-dr-panel{padding:10px;margin-bottom:9px;border-radius:13px;border:1px solid #456679;background:linear-gradient(145deg,#1d374a,#102330);box-shadow:0 3px 8px #0004}.gp-dr-panel h2{color:#ffdc81;font-size:16px;margin:0 0 7px;line-height:1.2}.gp-dr-panel p{color:#c3d2dc;font-size:12px;line-height:1.35;margin:5px 0}.gp-dr-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin-bottom:9px}.gp-dr-stat{padding:9px 2px;background:#102231;border:1px solid #456272;border-radius:10px;text-align:center;min-width:0}.gp-dr-stat b{display:block;color:#ffdb7b;font-size:21px;font-variant-numeric:tabular-nums;line-height:1.1}.gp-dr-stat small{display:block;color:#b9c9d5;font-size:10px;margin-top:3px}.gp-dr-calendar{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px;margin:9px 0}.gp-dr-day{min-width:0;background:#0d202f;border:1px solid #385567;border-radius:8px;padding:5px 1px;text-align:center;line-height:1.15;color:#a6bac9}.gp-dr-day small{display:block;font-size:10px;font-weight:600}.gp-dr-day b{display:block;color:#e0e9ed;font-size:14px;margin:4px 0 2px}.gp-dr-day em{display:block;font-size:9px;font-style:normal}.gp-dr-day[data-state=claimed]{background:#19423f;border-color:#427f6c;color:#b7ebd8}.gp-dr-day[data-state=claimed] b{color:#a5e7c7}.gp-dr-day[data-state=today]{background:linear-gradient(145deg,#624a19,#342e21);border:2px solid #ffcf5c;color:#ffdf8d;padding:4px 0;box-shadow:0 0 12px #ffc95330}.gp-dr-day[data-state=today] b{color:#ffdf8d}.gp-dr-day[data-special=true] em{color:#ffc86d}
+#gp-daily button{min-height:44px;border:1px solid #527185;border-radius:9px;background:#233e51;color:#f3f8fc;padding:7px 9px;font:750 13px/1.2 system-ui;white-space:normal;cursor:pointer;touch-action:manipulation}#gp-daily button:disabled{opacity:.55;cursor:default}#gp-daily .gp-dr-primary{background:linear-gradient(#ffe39b,#edb135);color:#182631;border-color:#ffdc7f;width:100%;font-size:14px}.gp-dr-activity{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:7px;align-items:center}.gp-dr-activity b{color:#b4edce;font-size:14px}.gp-dr-activity button{max-width:135px}.gp-dr-badges{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.gp-dr-badge{border:1px solid #3c5869;border-radius:7px;padding:7px 5px;color:#8da5b5;font-size:11px;line-height:1.2;min-height:39px;display:flex;align-items:center;gap:4px}.gp-dr-badge[data-earned=true]{background:#55441c55;color:#ffe099;border-color:#9c824e}.gp-dr-theme{display:flex;align-items:center;gap:7px;min-width:0;border-bottom:1px solid #365566;padding:7px 0}.gp-dr-theme:last-child{border:0}.gp-dr-swatch{flex:none;width:36px;height:35px;border-radius:8px;border:2px solid var(--dr-accent);background:var(--dr-bg);display:grid;place-items:center;color:var(--dr-accent);font-weight:900}.gp-dr-theme-title{flex:1;min-width:0;font-size:12px;line-height:1.2;color:#deebf2}.gp-dr-theme-title small{display:block;color:#b7c8d3;margin-top:3px}.gp-dr-theme button{max-width:118px;font-size:11px!important}.gp-dr-message{min-height:20px;font-size:12px!important;color:#bae8ce!important;margin:6px 0!important}.gp-dr-footer{display:flex;gap:6px}.gp-dr-footer button{flex:1}
+#gp-polybox[data-dr-theme=mint]{--pb-gold:#94efc0;background:radial-gradient(ellipse at 50% 12%,#205748,transparent 58%),linear-gradient(180deg,#0f342f,#081d20 95%)}#gp-polybox[data-dr-theme=mint] .pb-yard{border-color:#5aa889;background-color:#193d36}
+#gp-polybox[data-dr-theme=ice]{--pb-gold:#b4e4ff;background:radial-gradient(ellipse at 50% 12%,#2b577c,transparent 58%),linear-gradient(180deg,#163851,#0a1e35 95%)}#gp-polybox[data-dr-theme=ice] .pb-yard{border-color:#84b0d7;background-color:#25455e}
+#gp-polybox[data-dr-theme=sunset]{--pb-gold:#ffc292;background:radial-gradient(ellipse at 50% 12%,#614956,transparent 58%),linear-gradient(180deg,#3b2b42,#1a1b2b 95%)}#gp-polybox[data-dr-theme=sunset] .pb-yard{border-color:#c58370;background-color:#473847}
+@media(max-width:350px){.gp-dr-card{padding:9px}.gp-dr-title b{font-size:14px}.gp-dr-title small{font-size:10px}.gp-dr-panel{padding:8px}.gp-dr-calendar{gap:3px}.gp-dr-day small{font-size:9px}.gp-dr-day b{font-size:13px}.gp-dr-theme button{max-width:100px}}
+`;document.head.appendChild(style);
+  }
+  function gpDailyApply(root,v=gpDailyCache){
+    const theme=v?.themes?.find(t=>t.selected&&t.owned)?.id;
+    if(root?.isConnected)root.dataset.drTheme=Object.hasOwn(gpDailyThemes,theme)?theme:'classic';
+  }
+  function gpDailyMount(){
+    if(!gpServerShouldUse()||qaSandbox||liveQATesting)return;
+    const root=app.querySelector('.home-scroll');if(!root||root.querySelector('.gp-dr-card'))return;
+    gpDailyCss();const card=document.createElement('section');card.className='gp-dr-card';card.setAttribute('aria-label','Подарок дня');
+    const anchor=root.querySelector('.home-cta');if(anchor)anchor.after(card);else root.prepend(card);
+    const paint=v=>{if(!card.isConnected)return;card.innerHTML='<div class="gp-dr-head"><span class="gp-dr-gift" aria-hidden="true">🎁</span><div class="gp-dr-title"><b>Подарок дня</b><small>'+(v?(v.canClaim?'Сегодня доступно +'+v.calendar.nextGift+' жетонов':'Подарок получен · серия '+v.streak+' дн.'):'Календарь на 30 дней')+'</small></div><button type="button" data-dr-open>'+(v?.canClaim?'Забрать подарок':'Календарь')+'</button></div>'};
+    paint(gpDailyCache);gpDailyCall().then(paint).catch(()=>{});
+    card.addEventListener('click',e=>{if(e.target.closest('[data-dr-open]'))gpDailyScreen()});
+  }
+  function gpDailyScreen(){
+    if(!gpServerShouldUse()||qaSandbox||liveQATesting)return;
+    clearTimers();gpDailyCss();
+    app.innerHTML='<main class="screen" id="gp-daily"><div class="gp-dr-page"><div class="gp-dr-top"><button type="button" data-dr-home aria-label="На главную">‹</button><h1>Подарки дня</h1></div><div id="gp-dr-content" aria-live="polite"></div></div></main>';
+    const root=app.querySelector('#gp-daily'),body=root.querySelector('#gp-dr-content');let v=null,busy=false,needsSync=true;
+    const notices={ALREADY_CLAIMED:'Подарок уже получен сегодня.',DAY_CHANGED:'Начался новый день. Проверь календарь.',CONFLICT:'Состояние изменилось. Календарь связан с сервером.',NOT_ELIGIBLE:'Сначала выполни все три задания дня.',NOT_ENOUGH:'Недостаточно жетонов оформления.',ALREADY_OWNED:'Тема уже в коллекции.',LOCKED:'Сначала открой тему.'};
+    function paint(msg=''){
+      if(!root.isConnected)return;
+      if(!v){body.innerHTML='<div class="gp-dr-panel"><p role="status">'+(msg||'Получаем календарь из Telegram…')+'</p><button type="button" data-dr-sync '+(busy?'disabled':'')+'>Повторить подключение</button></div>';return}
+      const count=v.calendar.claimed,today=count<30&&v.canClaim?count:-1,disabled=busy||needsSync?' disabled':'',claimed=v.claimed||!v.canClaim,amount=v.calendar.nextGift;
+      let html='<div class="gp-dr-stats">'+[['Жетоны',v.tokens],['Серия, дн.',v.streak],['Рекорд, дн.',v.bestStreak]].map(([label,n])=>'<div class="gp-dr-stat"><b>'+Number(n||0)+'</b><small>'+label+'</small></div>').join('')+'</div>';
+      html+='<section class="gp-dr-panel"><h2>Календарь · цикл '+v.calendar.cycle+'</h2><p>Получено '+count+'/30 · следующий день в 00:00 МСК</p><div class="gp-dr-calendar">'+v.calendar.gifts.map((n,i)=>'<div class="gp-dr-day" data-state="'+(i<count?'claimed':i===today?'today':'locked')+'" data-special="'+(n>5)+'" aria-label="День '+(i+1)+', '+n+' жетонов, '+(i<count?'получено':i===today?'доступно':'позже')+'"><small>День '+(i+1)+'</small><b>'+(i<count?'✓':n)+'</b><em>'+(i<count?'получен':i===today?'сегодня':n>5?'бонус':'жет.')+'</em></div>').join('')+'</div><button type="button" class="gp-dr-primary" data-dr-claim '+(claimed?'disabled':disabled)+'>'+(claimed?'✓ Подарок получен':'Получить +'+amount+' жетонов')+'</button><p>Пропуск дня сбрасывает серию, но не календарь.</p></section>';
+      const bonus=v.bonus;html+='<section class="gp-dr-panel"><h2>Бонус за активность</h2><div class="gp-dr-activity"><div><b>+'+Number(bonus.amount)+' жетонов</b><p>'+(bonus.claimed?'Бонус получен':bonus.eligible?'Все задания дня выполнены!':'Выполни три задания дня в серверной сортировке')+'</p></div><button type="button" '+(bonus.claimed?'disabled':disabled)+' '+(bonus.eligible||bonus.claimed?'data-dr-bonus':'data-dr-sort')+'>'+(bonus.claimed?'✓ Получен':bonus.eligible?'Забрать':'В сортировку')+'</button></div></section>';
+      html+='<section class="gp-dr-panel"><h2>Оформление сортировки</h2><p>Меняй цвет квадрата за жетоны календаря. На игровой баланс не влияет.</p>'+v.themes.filter(t=>Object.hasOwn(gpDailyThemes,t.id)).map(t=>{const theme=gpDailyThemes[t.id];return '<div class="gp-dr-theme"><span class="gp-dr-swatch" style="--dr-accent:'+theme.color+';--dr-bg:'+theme.bg+'" aria-hidden="true">◈</span><div class="gp-dr-theme-title">'+theme.title+'<small>'+(t.selected?'Активна':t.owned?'В коллекции':Number(t.price)+' жетонов')+'</small></div><button type="button" '+(t.selected||!t.owned&&v.tokens<t.price?'disabled':disabled)+' data-dr-theme-action="'+(t.owned?'select':'redeem')+'" data-dr-theme-id="'+t.id+'">'+(t.selected?'✓ Активна':t.owned?'Выбрать':'Открыть')+'</button></div>'}).join('')+'</section>';
+      html+='<section class="gp-dr-panel"><h2>Достижения</h2><div class="gp-dr-badges">'+gpDailyBadges.map((title,i)=>'<div class="gp-dr-badge" data-earned="'+!!v.badges?.[i]?.unlocked+'">'+(v.badges?.[i]?.unlocked?'★':'○')+' '+title+'</div>').join('')+'</div></section><p class="gp-dr-message" role="status">'+msg+'</p><div class="gp-dr-footer"><button type="button" data-dr-sync '+(busy?'disabled':'')+'>Обновить</button><button type="button" data-dr-home>На главную</button></div>';
+      body.innerHTML=html;
+    }
+    const run=async input=>{
+      if(busy||!root.isConnected||needsSync&&input.op!=='state')return;
+      busy=true;paint();
+      try{
+        const result=await gpDailyCall(input);if(!root.isConnected)return;v=gpDailyCache||result;needsSync=false;
+        const msg=notices[result.code]||(input.op==='claim'?'✓ Подарок получен!':input.op==='bonus'?'✓ Бонус начислен!':input.op==='redeem'?'✓ Тема открыта и применена!':input.op==='select'?'✓ Тема применена.':'');
+        busy=false;paint(msg);
+      }catch{needsSync=true;busy=false;paint('Связь потеряна. Нажми «Обновить», чтобы сверить получение.');}
+    };
+    root.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||b.disabled)return;if(b.hasAttribute('data-dr-home'))renderHome();else if(b.hasAttribute('data-dr-sort'))gpServerPolybox();else if(b.hasAttribute('data-dr-sync'))run({op:'state'});else if(v&&b.hasAttribute('data-dr-claim'))run({op:'claim',revision:v.revision,day:v.day});else if(v&&b.hasAttribute('data-dr-bonus'))run({op:'bonus',revision:v.revision,day:v.day});else if(v&&b.dataset.drThemeAction)run({op:b.dataset.drThemeAction,revision:v.revision,theme:b.dataset.drThemeId})});
+    run({op:'state'});
+  }
+  function renderHome(){renderHomeOriginal();gpGrowthMount();gpReferralMount();gpDailyMount();}
   function renderModeSelect(){renderModeSelectOriginal();if(gpServerShouldUse()){const mode=app.querySelector('[data-action="sorting-intro"] small');if(mode)mode.textContent='11 полибоксов · маркировка и отправка';}}
+
 

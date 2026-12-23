@@ -1,4 +1,4 @@
-import endpoint,{blank,manifest,transition,ROUTES,CAPACITY} from './polyboxEngine.js';
+import endpoint,{blank,manifest,transition,ROUTES,CAPACITY,dailyView} from './polyboxEngine.js';
 import {db} from 'sdk';
 import {sql} from 'sdk/db';
 export default async function(){
@@ -38,6 +38,7 @@ export default async function(){
   const responses=await Promise.all([endpoint(input,ctx),endpoint(input,ctx)]);
   const fresh=await endpoint({op:'state'},ctx);
   assert(responses.filter(v=>v.code==='OK').length===1&&fresh.step===1&&fresh.sortedVolume===t.volume,'concurrent repeat counted exactly once');
+  assert(fresh.daily.correct===1&&fresh.daily.sent===0&&fresh.daily.combo===1,'daily progress counted once, wrong route excluded');
   assert(fresh.sourceVolume===12-t.volume&&fresh.bins[t.route].volume===t.volume,'successful move conserves volume');
   assert((await endpoint({op:'state'},ctx2)).revision===0,'owner isolation after writes');
   assert((await endpoint(input,ctx)).code==='CONFLICT','replay blocked');
@@ -58,6 +59,17 @@ export default async function(){
   assert(s.dispatches.every(d=>d.volume===CAPACITY),'all dispatched boxes exactly full');
   assert(s.totals.sent===11&&s.totals.sorted===total&&s.totals.completed===1,'lifetime counters exact');
   assert(!transition(s,rev,{op:'move',revision:rev,session:s.session,step:total-1,itemId:1,choice:0},500).changed,'finished move blocked');
+  const today=dailyView(s,500);
+  assert(today.completed&&today.days===1&&today.streak===1&&today.correct===total&&today.sent===11,'daily badge awarded once after verified goals');
+  const tomorrow=86400000-10800000;
+  const reset=dailyView(s,tomorrow);
+  assert(!reset.completed&&reset.correct===0&&reset.sent===0&&reset.combo===0&&reset.streak===1&&reset.resetAt===tomorrow+86400000,'Moscow midnight refreshes missions, preserves streak');
+  let day2=transition(s,rev,{op:'start',revision:rev},tomorrow).s,rev2=rev+1;
+  for(let n=0;n<day2.sources.flat().length;n++){day2=transition(day2,rev2,move(day2,rev2),tomorrow+n+1).s;rev2++}
+  assert(dailyView(day2,tomorrow+200).streak===2&&dailyView(day2,tomorrow+200).days===2,'second consecutive completed day increments streak once');
+  assert(dailyView(day2,tomorrow+2*86400000).streak===0,'missed day ends streak');
+  const old=blank();delete old.daily;
+  assert(dailyView(old,0).correct===0&&dailyView(old,0).days===0,'old saves readable without migration');
   const next=transition(s,rev,{op:'start',revision:rev},501).s;
   assert(next.level===2&&next.session===s.session+1&&next.totals.sent===11,'next shift preserves totals');
   const expired=transition(next,rev+1,{op:'state'},next.deadline+1).s;

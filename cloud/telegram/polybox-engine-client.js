@@ -133,7 +133,7 @@
     document.head.appendChild(style);
   }
   function gpGrowthShare(result){
-    const link='https://t.me/GoshaPalletychbot/cloudqa';
+    const link=gpReferralLink();
     const message=result?.win
      ? 'Я закрыл квадрат сортировки в «Гоша Паллетыч»! '+result.dispatched+'/11 полибоксов, '+result.score+' очков. Попробуй и ты!'
      : 'Заходи на склад Гоши Паллетыча! Сортируй товары, развивай склад и выполняй задания дня.';
@@ -168,9 +168,52 @@
         '<div class="gp-growth-actions"><button type="button" data-growth-go>'+(v?.task?'Продолжить сортировку':'В сортировку')+'</button><button type="button" data-growth-share>Пригласить друга ↗</button></div>';
     };
     const read=async()=>{const token=++request;paint(null);try{const v=await gpPolyboxCall({op:'state'});if(!v?.ok||v.mode!=='server')throw Error('server');if(token===request)paint(v)}catch{if(token===request)paint(null,true)}};
-    card.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.hasAttribute('data-growth-go'))gpServerPolybox();else if(b.hasAttribute('data-growth-share'))gpGrowthShare();else if(b.hasAttribute('data-growth-retry'))read()});
+    card.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.hasAttribute('data-growth-go'))gpServerPolybox();else if(b.hasAttribute('data-growth-share')){const ref=root.querySelector('.gp-ref');if(ref){ref.scrollIntoView({block:'nearest'});ref.querySelector('button')?.focus();}else gpGrowthShare();}else if(b.hasAttribute('data-growth-retry'))read()});
     const mode=root.querySelector('[data-action="sorting-intro"] small');if(mode)mode.textContent='11 полибоксов';
     read();
   }
-  function renderHome(){renderHomeOriginal();gpGrowthMount();}
+  // Social features never write balances; they use verified Telegram identity and server wins.
+  let gpReferralCache=null;
+  function gpReferralLink(){return 'https://t.me/GoshaPalletychbot/cloudqa'+(gpReferralCache?.code?'?startapp=gp_'+gpReferralCache.code:'')}
+  function gpReferralRead(){
+    return new Promise((resolve,reject)=>{
+      const web=window.Telegram?.WebApp;
+      if(!web?.initData||!web.Serverless?.call)return reject(Error('Telegram required'));
+      let done=false;const finish=(err,data)=>{if(done)return;done=true;clearTimeout(timer);if(err)reject(err);else if(!data?.ok||data.version!=='0.50.6'||!/^[a-z0-9]{21}$/.test(data.code)||!Number.isSafeInteger(data.invited)||!Number.isSafeInteger(data.activated)||!Number.isSafeInteger(data.pending))reject(Error('Invalid referral response'));else{gpReferralCache=data;resolve(data)}};
+      const timer=setTimeout(()=>finish(Error('Timeout')),10000);
+      try{web.Serverless.call('referral',{op:'state'},finish)}catch(e){finish(e)}
+    });
+  }
+  function gpReferralCss(){
+    if(document.getElementById('gp-referral-css'))return;
+    const style=document.createElement('style');style.id='gp-referral-css';style.textContent=`
+.gp-ref{box-sizing:border-box;min-width:0;margin:8px 0;padding:13px;border:1px solid #4d8495;border-radius:15px;background:radial-gradient(ellipse at 100% 0,#46cbb623,transparent 58%),linear-gradient(145deg,#193a4e,#0d2130 80%);box-shadow:0 3px 12px #0005,inset 0 1px #fff2;color:#edf6fb;font-family:system-ui,-apple-system,sans-serif}
+.gp-ref *{box-sizing:border-box}.gp-ref-head{display:flex;align-items:center;gap:9px}.gp-ref-icon{flex:none;width:40px;height:40px;display:grid;place-items:center;background:linear-gradient(145deg,#72d6cf,#247b8d);border:1px solid #a4deda;color:#082938;border-radius:11px;font-size:23px}.gp-ref-head b{display:block;color:#a6f1dc;font-size:17px;line-height:1.15}.gp-ref-head small{display:block;color:#b1c8d6;font-size:11px;margin-top:3px}.gp-ref-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin:12px 0}.gp-ref-stat{min-width:0;padding:8px 2px;background:#0c1d2c;border:1px solid #355a6a;border-radius:9px;text-align:center}.gp-ref-stat b{display:block;color:#a5eed9;font-size:21px;line-height:1.1;font-variant-numeric:tabular-nums}.gp-ref-stat small{display:block;font-size:10px;color:#b4cbd7;margin-top:4px;line-height:1.25}.gp-ref-stat:first-child b{color:#ffdc7d}.gp-ref p{font-size:11px;color:#b9d1db;line-height:1.35;margin:7px 0}.gp-ref-milestone{display:flex;justify-content:space-between;align-items:center;gap:7px;color:#ffdd85;font-size:12px;font-weight:700}.gp-ref-meter{height:6px;border-radius:4px;overflow:hidden;background:#081823;margin:5px 0}.gp-ref-meter i{display:block;height:100%;border-radius:4px;background:linear-gradient(90deg,#53b4a9,#a6edc5)}.gp-ref-awards{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0}.gp-ref-awards span{font-size:10px;padding:4px 6px;border:1px solid #436475;border-radius:6px;color:#a1b5c2}.gp-ref-awards [data-unlocked=true]{color:#ffdb78;border-color:#967c47;background:#68501b32}.gp-ref-link{display:block;width:100%;min-width:0;background:#0a1a28;color:#b4e6d9!important;border:1px solid #3c6171;border-radius:8px;padding:8px;font:11px/1.3 monospace;text-overflow:ellipsis;margin:7px 0;min-height:36px}.gp-ref-actions{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:6px}.gp-ref button{min-height:44px;min-width:0;padding:7px 5px;border:1px solid #51828f;border-radius:9px;color:#eef6fa;background:#213e50;font:800 12px/1.2 system-ui,-apple-system,sans-serif;white-space:normal;cursor:pointer;touch-action:manipulation}.gp-ref button[data-ref-share]{background:linear-gradient(#97ead7,#4bb5a3);border-color:#b1f1dc;color:#0b2833}.gp-ref button:focus-visible{outline:2px solid #ffdc7d;outline-offset:2px}.gp-ref button:disabled{opacity:.55}.gp-ref-welcome{background:#153d3a;border:1px solid #398674;border-radius:8px;padding:8px;color:#b5f5d9!important}.gp-ref-status{min-height:14px}.gp-ref button[data-ref-retry]{width:100%}
+@media(max-width:350px){.gp-ref{padding:9px}.gp-ref-stat small{font-size:9px}.gp-ref button{font-size:11px}.gp-ref-head b{font-size:15px}}
+`;document.head.appendChild(style);
+  }
+  function gpReferralMount(){
+    if(!gpServerShouldUse()||qaSandbox||liveQATesting)return;
+    const root=app.querySelector('.home-scroll');if(!root||root.querySelector('.gp-ref'))return;
+    gpReferralCss();
+    const card=document.createElement('section');card.className='gp-ref';card.setAttribute('aria-label','Бригада друзей');
+    const anchor=root.querySelector('.gp-growth')||root.querySelector('.home-cta');if(anchor)anchor.after(card);else root.prepend(card);
+    let seq=0;
+    const header='<div class="gp-ref-head"><span class="gp-ref-icon" aria-hidden="true">🤝</span><div><b>Бригада друзей</b><small>Приглашай напарников на склад</small></div></div>';
+    const paint=v=>{
+      if(!card.isConnected)return;
+      const badges=[{count:1,title:'Напарник'},{count:3,title:'Бригадир'},{count:10,title:'Лидер склада'},{count:25,title:'Наставник'}];
+      const next=badges.find(m=>v.activated<m.count),target=next?.count||25,amount=Math.min(v.activated,target);
+      card.innerHTML=header+(v.joinedByInvite?'<p class="gp-ref-welcome">'+(v.yourInviteStatus==='active'?'✓ Ты стал активным напарником!':'Привет, напарник! Успешно закрой первую сортировку.')+'</p>':'')+
+      '<div class="gp-ref-stats">'+[['Приглашено',v.invited],['Активно',v.activated],['Ожидают',v.pending]].map(([label,n])=>'<div class="gp-ref-stat"><b>'+n+'</b><small>'+label+'</small></div>').join('')+'</div>'+
+      '<div class="gp-ref-milestone"><span>'+(next?'До звания «'+next.title+'»':'Все звания получены')+'</span><span>'+amount+'/'+target+'</span></div><div class="gp-ref-meter" role="progressbar" aria-label="Прогресс бригады" aria-valuemin="0" aria-valuemax="'+target+'" aria-valuenow="'+amount+'"><i style="width:'+amount/target*100+'%"></i></div>'+
+      '<div class="gp-ref-awards">'+badges.map(m=>'<span data-unlocked="'+(v.activated>=m.count)+'">'+(v.activated>=m.count?'✓ ':'')+m.title+'</span>').join('')+'</div><p>Друг считается активным после первой успешно закрытой серверной сортировки.</p>'+
+      '<input class="gp-ref-link" aria-label="Персональная ссылка" readonly value="'+gpReferralLink()+'"><div class="gp-ref-actions"><button type="button" data-ref-share>Пригласить друга ↗</button><button type="button" data-ref-copy>Копировать ссылку</button></div><p class="gp-ref-status" role="status" aria-live="polite"></p>';
+    };
+    const read=async()=>{const token=++seq;if(!gpReferralCache)card.innerHTML=header+'<p role="status">Загрузка бригады…</p>';else paint(gpReferralCache);try{const v=await gpReferralRead();if(token===seq)paint(v)}catch{if(token===seq&&card.isConnected)card.innerHTML=header+'<p role="status">Не удалось подключиться к серверу приглашений.</p><button type="button" data-ref-retry>Повторить подключение</button>'}};
+    card.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;if(b.hasAttribute('data-ref-retry')){read();return}if(b.hasAttribute('data-ref-share')){gpGrowthShare();return}if(b.hasAttribute('data-ref-copy')){const field=card.querySelector('.gp-ref-link'),status=card.querySelector('.gp-ref-status');try{if(!navigator.clipboard?.writeText)throw Error();await navigator.clipboard.writeText(field.value);status.textContent='✓ Ссылка скопирована'}catch{field.focus();field.select();let ok=false;try{ok=document.execCommand('copy')}catch{}status.textContent=ok?'✓ Ссылка скопирована':'Ссылка выделена — скопируй её вручную.'}}});
+    read();
+  }
+  function renderHome(){renderHomeOriginal();gpGrowthMount();gpReferralMount();}
   function renderModeSelect(){renderModeSelectOriginal();if(gpServerShouldUse()){const mode=app.querySelector('[data-action="sorting-intro"] small');if(mode)mode.textContent='11 полибоксов · маркировка и отправка';}}
+

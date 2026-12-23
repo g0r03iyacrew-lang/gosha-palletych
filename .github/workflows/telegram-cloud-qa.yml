@@ -22,6 +22,8 @@ on:
       - 'cloud/telegram/polybox-design-test.cjs'
       - 'cloud/telegram/referral.js'
       - 'cloud/telegram/referral-test.js'
+      - 'cloud/telegram/dailyRewards.js'
+      - 'cloud/telegram/dailyRewards-test.js'
 
 permissions:
   contents: read
@@ -237,6 +239,55 @@ jobs:
           tgcloud push tgcloud/endpoints/referral.js
           tgcloud migrate --dry-run
 
+      - name: Validate and deploy daily rewards
+        env:
+          TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$TGCLOUD_TOKEN"
+          mkdir -p "$RUNNER_TEMP/gosha-daily-rewards"
+          cd "$RUNNER_TEMP/gosha-daily-rewards"
+          tgcloud init
+          tgcloud pull
+          tgcloud migrate --dry-run 2>&1 | tee baseline.txt
+          grep -q 'No schema changes' baseline.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('tgcloud/schema.js')
+          s=p.read_text()
+          assert all(x in s for x in ('users','sorting_qa','cloud_progress_v1','sorting_engine_v1','warehouse_engine_v1','sorting_polybox_v1','game_referral_v1'))
+          if 'game_daily_rewards_v1' not in s:
+              s += '''
+          import { table as drTable, integer as drInteger, text as drText } from 'sdk/db';
+          export const gameDailyRewardsV1 = drTable('game_daily_rewards_v1', {
+            telegramId: drInteger('telegram_id').primaryKey().notNull(),
+            revision: drInteger('revision').notNull(),
+            state: drText('state').notNull()
+          });
+          '''
+              p.write_text(s)
+          PY
+          tgcloud migrate --dry-run --local 2>&1 | tee pending.txt
+          if ! grep -q 'No schema changes' pending.txt; then
+            grep -q 'game_daily_rewards_v1' pending.txt
+            if grep -Ei 'drop table|drop column|manual fix|warning.*drop' pending.txt; then exit 1; fi
+          fi
+          tgcloud push tgcloud/schema.js
+          tgcloud migrate --safe
+          tgcloud migrate --dry-run 2>&1 | tee final-schema.txt
+          grep -q 'No schema changes' final-schema.txt
+          cp "$GITHUB_WORKSPACE/cloud/telegram/dailyRewards.js" tgcloud/endpoints/dailyRewards.js
+          cp "$GITHUB_WORKSPACE/cloud/telegram/dailyRewards-test.js" tgcloud/endpoints/dailyRewardsTest.js
+          tgcloud run endpoints/dailyRewardsTest '{}' 2>&1 | tee test.txt
+          grep -q 'PASS test rows cleaned' test.txt
+          grep -q 'PASS concurrent daily claim exactly once' test.txt
+          grep -q 'PASS concurrent bonus exactly once' test.txt
+          grep -q 'PASS real theme redemption' test.txt
+          test "$(grep -c 'PASS ' test.txt)" -ge 37
+          rm tgcloud/endpoints/dailyRewardsTest.js
+          tgcloud push tgcloud/endpoints/dailyRewards.js
+          tgcloud migrate --dry-run
+
       - name: Prepare QA Mini App
         run: |
           mkdir -p "$RUNNER_TEMP/gosha-cloud"
@@ -272,8 +323,8 @@ jobs:
           <body>
 
           <h1>Гоша Паллетыч</h1>
-          <p>v0.50.6 — Referral System</p>
-          <div class="panel"><a id="openGame" href="/game/index.html" style="display:block;background:#ffc94f;color:#142030;border-radius:12px;padding:14px;text-align:center;font-weight:700;text-decoration:none">Открыть полную игру</a><p><small>Полная игра с Cloud Save, новой сортировкой на 11 полибоксов и серверной раскладкой. Приглашения друзей и задания дня. Старый адрес сохраняется.</small></p></div>
+          <p>v0.50.7 — Daily Rewards</p>
+          <div class="panel"><a id="openGame" href="/game/index.html" style="display:block;background:#ffc94f;color:#142030;border-radius:12px;padding:14px;text-align:center;font-weight:700;text-decoration:none">Открыть полную игру</a><p><small>Полная игра с Cloud Save, новой сортировкой на 11 полибоксов и серверной раскладкой. Приглашения друзей, задания дня и календарь подарков. Старый адрес сохраняется.</small></p></div>
 
           <div class="panel">
           <button id="test" class="primary">Проверить сервер</button>
@@ -311,7 +362,7 @@ jobs:
           app?.expand();
 
           const $ = id => document.getElementById(id);
-          $('openGame').href='/game/index.html?v=0.50.6'+location.hash;
+          $('openGame').href='/game/index.html?v=0.50.7'+location.hash;
 
           function call(name, input = {}) {
             return new Promise((resolve,reject) => {
@@ -385,6 +436,9 @@ jobs:
               const ref = await call('referral',{op:'state'});
               if(!ref.ok || ref.version!=='0.50.6' || !/^[a-z0-9]{21}$/.test(ref.code) || !Number.isSafeInteger(ref.invited)) throw new Error('Referral API');
               $('result').textContent += '✅ Referral System работает\n';
+              const daily = await call('dailyRewards',{op:'state'});
+              if(!daily.ok || daily.version!=='0.50.7' || daily.calendar?.gifts?.length!==30 || !Number.isSafeInteger(daily.tokens) || !Array.isArray(daily.themes)) throw new Error('Daily Rewards API');
+              $('result').textContent += '✅ Daily Rewards работает\n';
               $('result').textContent += '✅ Cloud QA пройден';
 
             } catch(e) {
@@ -710,4 +764,5 @@ jobs:
               print("\n".join(failures[:8]))
               raise SystemExit(1)
           PY
+
 
